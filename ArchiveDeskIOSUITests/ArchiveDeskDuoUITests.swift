@@ -248,7 +248,9 @@ final class ArchiveDeskDuoUITests: XCTestCase {
     func testFolderAllAndMultipleExtraction() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--demo-archive", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        // These navigation checks reuse the same entries across several extractions.
+        // The dedicated conflict test exercises writes into an existing folder.
+        app.launchArguments = ["--demo-archive", "-randomExtractionFolder", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let folder = app.buttons["folder.Documents"].firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 15))
@@ -370,7 +372,9 @@ final class ArchiveDeskDuoUITests: XCTestCase {
         // Screenshots cover the distinct open/closed box template assets and
         // the native tab's selected rendering on the actual Duo runtime.
         let app = XCUIApplication()
-        app.launchArguments = ["--demo-archive", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        // These navigation checks reuse the same entries across several extractions.
+        // The dedicated conflict test exercises writes into an existing folder.
+        app.launchArguments = ["--demo-archive", "-randomExtractionFolder", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let folder = app.descendants(matching: .any)["folder.Documents"].firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 15), app.debugDescription)

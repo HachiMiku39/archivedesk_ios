@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h:h}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 task_sdk="${1:-iphoneos}"
 task_configuration="${2:-Debug}"
 case "$task_sdk" in

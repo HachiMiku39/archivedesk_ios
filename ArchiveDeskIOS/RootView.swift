@@ -9,6 +9,110 @@ enum ArchiveActionIcon {
     static let create = "ArchiveBoxClosed"
 }
 
+enum ArchivePalette {
+    static let ink = Color(red: 0.035, green: 0.16, blue: 0.38)
+    static let teal = Color(red: 0.00, green: 0.43, blue: 0.92)
+    static let cyan = Color(red: 0.08, green: 0.72, blue: 0.92)
+    static let accent = adaptive(
+        light: UIColor(red: 0.00, green: 0.31, blue: 0.66, alpha: 1),
+        dark: UIColor(red: 0.44, green: 0.73, blue: 1.00, alpha: 1))
+    static let primaryFill = adaptive(
+        light: UIColor(red: 0.00, green: 0.32, blue: 0.70, alpha: 1),
+        dark: UIColor(red: 0.04, green: 0.34, blue: 0.69, alpha: 1))
+    static let supportingText = adaptive(light: UIColor(white: 0.32, alpha: 1),
+                                         dark: UIColor(white: 0.80, alpha: 1))
+
+    private static func adaptive(light: UIColor, dark: UIColor) -> Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+    }
+}
+
+struct ArchivePrimaryActionLabelStyle: LabelStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let foreground = isEnabled ? Color.white : ArchivePalette.supportingText
+        HStack(spacing: 8) {
+            configuration.icon
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(foreground)
+                .accessibilityHidden(true)
+            configuration.title
+                .foregroundStyle(foreground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct ArchiveBackground: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        Color(uiColor: .systemGroupedBackground)
+            .overlay {
+                if !reduceTransparency {
+                    GeometryReader { geometry in
+                        let radius = min(geometry.size.width, geometry.size.height)
+                        RadialGradient(colors: [ArchivePalette.accent.opacity(scheme == .dark ? 0.20 : 0.105), .clear],
+                                       center: .topTrailing, startRadius: 0, endRadius: radius)
+                        RadialGradient(colors: [ArchivePalette.cyan.opacity(scheme == .dark ? 0.10 : 0.07), .clear],
+                                       center: .bottomLeading, startRadius: 0, endRadius: radius * 0.8)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .ignoresSafeArea()
+    }
+}
+
+private struct ArchiveGlassCardModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            content.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius, style: .continuous))
+        }
+    }
+}
+
+extension View {
+    func archiveGlassCard(cornerRadius: CGFloat = 28) -> some View {
+        modifier(ArchiveGlassCardModifier(cornerRadius: cornerRadius))
+    }
+}
+
+struct ArchiveBrandMark: View {
+    var size: CGFloat = 88
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(LinearGradient(colors: [ArchivePalette.cyan, ArchivePalette.teal, ArchivePalette.ink],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(LinearGradient(colors: [.white.opacity(0.34), .clear], startPoint: .top, endPoint: .center))
+            Image(ArchiveActionIcon.extract)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size * 0.57, height: size * 0.57)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.18), radius: size * 0.035, y: size * 0.02)
+        }
+        .frame(width: size, height: size)
+        .overlay {
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .strokeBorder(.white.opacity(0.34), lineWidth: 0.7)
+        }
+        .shadow(color: ArchivePalette.teal.opacity(0.24), radius: size * 0.20, y: size * 0.10)
+        .accessibilityHidden(true)
+    }
+}
+
 struct RootView: View {
     @StateObject private var model = WorkspaceModel()
     @State private var isDestinationChoicePresented = false
@@ -23,9 +127,6 @@ struct RootView: View {
 
     var body: some View {
         tabs
-            .safeAreaInset(edge: .bottom) {
-                if model.isBusy { LiveOperationView(model: model) }
-            }
             .modifier(DuoObservation(model: model))
             .fileImporter(isPresented: $model.isImporterPresented, allowedContentTypes: [.zip, .archive, .data], allowsMultipleSelection: false) { result in
                 switch result {
@@ -37,15 +138,34 @@ struct RootView: View {
                 if openPickerAfterDismissal { openPickerAfterDismissal = false; isDestinationPickerPresented = true }
                 else { performPendingExtraction() }
             }) {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text("Extraction destination").font(.title2)
-                    Text(model.mergeExtractedFiles ? "Extract into the destination folder. You decide whether to replace existing files; originals are kept as backups." : "Write to any writable folder authorized in Files, including local storage, USB drives and cloud providers. A new folder is created; existing files are never replaced.").font(.caption)
-                    Button("ArchiveDesk on this device") {
-                        pendingExtractionFolder = nil; hasPendingExtraction = true; isDestinationChoicePresented = false
+                NavigationStack {
+                    List {
+                        Section {
+                            Button {
+                                pendingExtractionFolder = nil; hasPendingExtraction = true; isDestinationChoicePresented = false
+                            } label: {
+                                Label("ArchiveDesk on this device", systemImage: "internaldrive")
+                            }
+                            Button {
+                                openPickerAfterDismissal = true; isDestinationChoicePresented = false
+                            } label: {
+                                Label("Choose folder in Files…", systemImage: "folder")
+                            }
+                        } footer: {
+                            Text(model.mergeExtractedFiles ? "Extract into the destination folder. You decide whether to replace existing files; originals are kept as backups." : "Write to any writable folder authorized in Files, including local storage, USB drives and cloud providers. A new folder is created; existing files are never replaced.")
+                        }
                     }
-                    Button("Choose folder in Files…") { openPickerAfterDismissal = true; isDestinationChoicePresented = false }
-                    Button("Cancel", role: .cancel) { isDestinationChoicePresented = false }
-                }.buttonStyle(.bordered).padding(24).presentationDetents([.medium, .large])
+                    .navigationTitle("Extraction destination")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel", role: .cancel) { isDestinationChoicePresented = false }
+                        }
+                    }
+                }
+                .tint(ArchivePalette.accent)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $isDestinationPickerPresented, onDismiss: { performPendingExtraction() }) {
                 // Keep the system controller intact: its adaptive bars handle
@@ -116,132 +236,183 @@ struct RootView: View {
             Tab("Files", image: ArchiveActionIcon.extract, value: WorkspaceSection.files) {
                 // Rebuild native navigation chrome when crossing compact/regular
                 // displays. Workspace state lives above this identity boundary.
-                browser.id(horizontalSizeClass)
+                tabContent { browser.id(horizontalSizeClass) }
             }
             Tab("Create archive", image: ArchiveActionIcon.create, value: WorkspaceSection.packing) {
-                NavigationStack { PackingView(model: model) }
+                tabContent { NavigationStack { PackingView(model: model) } }
             }
             Tab("Tasks", systemImage: "list.bullet.rectangle", value: WorkspaceSection.tasks) {
-                NavigationStack { TaskView(model: model) }
+                tabContent { NavigationStack { TaskView(model: model) } }
             }
             Tab("Information", systemImage: "info.circle", value: WorkspaceSection.information) {
-                NavigationStack { InformationView(model: model) }
+                tabContent { NavigationStack { InformationView(model: model) } }
             }
         }
         // Let native tabs adapt to each display. Forcing a sidebar on the
         // current Duo beta can hide section navigation beside a split view.
         .tabViewStyle(.sidebarAdaptable)
+        .tint(ArchivePalette.accent)
     }
 
-    private var browser: some View {
-        NavigationSplitView(columnVisibility: $model.columnVisibility, preferredCompactColumn: $model.compactColumn) {
-            Group {
-                if model.archive != nil {
-                    List(selection: Binding(get: { model.navigation.selection }, set: { model.select($0) })) {
-                        Section {
-                            if !model.useExtractionStaging {
-                                Text("Direct extraction may leave incomplete files. Replaced originals remain as backups.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            if let encoding = model.zipFilenameEncoding {
-                                Menu {
-                                    ForEach(ArchiveEncoding.filenameOptions) { option in
-                                        Button(option.title) { model.changeZIPEncoding(option) }
-                                            .accessibilityIdentifier("zipEncoding.\(option.rawValue)")
-                                    }
-                                } label: {
-                                    LabeledContent("ZIP filename encoding", value: encoding.title)
-                                }.disabled(model.isBusy).accessibilityIdentifier("zipEncoding")
-                            }
-                            Button(isSelectingEntries ? String(localized: "Done selecting") : String(localized: "Select items")) {
-                                isSelectingEntries.toggle()
-                            }.disabled(model.isBusy).accessibilityIdentifier("toggleExtractionSelection")
-                            if !model.extractionSelection.isEmpty {
-                                Button { requestExtraction(.items(model.extractionSelection)) } label: {
-                                    Label(String(localized: "Extract selected items") + " (\(model.extractionSelection.count))", image: ArchiveActionIcon.extract)
-                                }
-                                .disabled(!model.canExtract(.items(model.extractionSelection)))
-                                .accessibilityIdentifier("extractSelectedItems")
-                                Button("Clear selection") { model.extractionSelection = [] }.disabled(model.isBusy)
-                            }
-                            let scope: ArchiveExtractionScope = model.navigation.folder.isEmpty ? .all : .folder(model.navigation.folder)
-                            Button { requestExtraction(scope) } label: {
-                                Label(model.navigation.folder.isEmpty ? String(localized: "Extract all contents") : String(localized: "Extract entire folder"), image: ArchiveActionIcon.extract)
-                            }
-                            .disabled(!model.canExtract(scope))
-                            .accessibilityIdentifier("extractFolderOrAll")
-                            if let location = model.extractionLocation, model.exportedEntryPath == nil {
-                                Text(String(localized: "Extraction complete") + ": " + location).font(.caption)
-                                    .accessibilityIdentifier("folderExtractionReceipt")
-                            }
-                        }
+    private func tabContent<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            content().frame(maxWidth: .infinity, maxHeight: .infinity)
+            if model.isBusy { LiveOperationView(model: model) }
+        }
+    }
+
+    @ViewBuilder private var browser: some View {
+        if let archive = model.archive {
+            NavigationSplitView(columnVisibility: $model.columnVisibility, preferredCompactColumn: $model.compactColumn) {
+                List(selection: Binding(get: { model.navigation.selection }, set: { model.select($0) })) {
+                    archiveActions
+                    Section {
                         if !model.navigation.folder.isEmpty {
-                            Button(action: model.goUp) { Label("Parent folder", systemImage: "arrow.up") }
-                                .accessibilityIdentifier("parentFolder")
+                            Button(action: model.goUp) {
+                                Label("Parent folder", systemImage: "arrow.turn.up.left")
+                            }
+                            .accessibilityIdentifier("parentFolder")
                         }
                         ForEach(model.browserItems) { item in
-                            HStack {
-                                if isSelectingEntries {
-                                    Button {
-                                        if !model.extractionSelection.insert(item.path).inserted { model.extractionSelection.remove(item.path) }
-                                    } label: {
-                                        Image(systemName: model.extractionSelection.contains(item.path) ? "checkmark.circle.fill" : "circle")
-                                            .frame(minWidth: 44, minHeight: 44)
-                                    }
-                                    .buttonStyle(.borderless).disabled(model.isBusy)
-                                    .accessibilityLabel(String(localized: "Select item:") + " " + item.name)
-                                    .accessibilityValue(model.extractionSelection.contains(item.path) ? String(localized: "Selected") : String(localized: "Not selected"))
-                                    .accessibilityIdentifier("select.\(item.path)")
-                                }
-                            if item.isDirectory {
-                                Button { model.enterFolder(item.path) } label: {
-                                    Label(item.name, systemImage: "folder").foregroundStyle(.primary)
-                                }.accessibilityIdentifier("folder.\(item.path)")
-                                .contextMenu {
-                                    Button { requestExtraction(.folder(item.path)) } label: {
-                                        Label("Extract entire folder", image: ArchiveActionIcon.extract)
-                                    }.disabled(model.isBusy)
-                                }
-                            } else {
-                                NavigationLink(value: item.path) {
-                                    HStack {
-                                        Label(item.name, systemImage: item.entry?.isEncrypted == true ? "lock.doc" : "doc")
-                                        Spacer()
-                                        if let entry = item.entry {
-                                            Text(entry.uncompressedSize.formatted(.byteCount(style: .file)))
-                                                .font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }.accessibilityIdentifier("entry.\(item.path)")
-                            }
+                            browserRow(item)
+                        }
+                        if model.browserItems.isEmpty {
+                            if model.isListing {
+                                ProgressView("Loading folder…")
+                            } else if !model.navigation.search.isEmpty {
+                                ContentUnavailableView.search(text: model.navigation.search)
                             }
                         }
-                    }
-                    .searchable(text: $model.navigation.search, prompt: "Search files")
-                    .overlay {
-                        if model.isListing && model.browserItems.isEmpty { ProgressView("Loading folder…") }
-                        else if !model.isListing && model.browserItems.isEmpty && !model.navigation.search.isEmpty {
-                            ContentUnavailableView.search(text: model.navigation.search)
+                    } header: {
+                        HStack {
+                            Text("Files")
+                            Spacer()
+                            if !model.isListing {
+                                Text(model.browserItems.count, format: .number).monospacedDigit()
+                            }
                         }
+                        .accessibilityElement(children: .combine)
                     }
-                } else {
-                    ContentUnavailableView {
-                        Label("Open an archive", image: ArchiveActionIcon.extract)
-                    } description: {
-                        Text("Choose an archive from Files or a cloud provider.")
-                    } actions: { openButton }
                 }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(.compact)
+                .scrollContentBackground(.hidden)
+                .background(ArchiveBackground())
+                .searchable(text: $model.navigation.search, prompt: "Search files")
+                .navigationTitle(model.navigation.folder.isEmpty ? archive.url.lastPathComponent : (model.navigation.folder as NSString).lastPathComponent)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 320, max: 420)
+                .toolbar { ToolbarItem(placement: .primaryAction) { openButton } }
+            } detail: {
+                EntryDetailView(model: model)
+                    .toolbar { ArchiveToolbar(model: model) {
+                        if let entry = model.selectedEntry { requestExtraction(.entry(entry.path)) }
+                    } }
             }
-            .navigationTitle(model.navigation.folder.isEmpty ? (model.archive?.url.lastPathComponent ?? "ArchiveDesk") : (model.navigation.folder as NSString).lastPathComponent)
-            .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 420)
-            .toolbar { ToolbarItem(placement: .primaryAction) { openButton } }
-        } detail: {
-            EntryDetailView(model: model)
-                .toolbar { ArchiveToolbar(model: model) {
-                    if let entry = model.selectedEntry { requestExtraction(.entry(entry.path)) }
-                } }
+            .navigationSplitViewStyle(.balanced)
+        } else {
+            NavigationStack {
+                ArchiveLanding(
+                    isBusy: model.isBusy,
+                    open: { model.isImporterPresented = true },
+                    create: { model.section = .packing },
+                    showTask: { model.section = .tasks }
+                )
+                .navigationTitle("ArchiveDesk")
+            }
         }
-        .navigationSplitViewStyle(.balanced)
+    }
+
+    private var archiveActions: some View {
+        Section {
+            let scope: ArchiveExtractionScope = model.navigation.folder.isEmpty ? .all : .folder(model.navigation.folder)
+            Button { requestExtraction(scope) } label: {
+                Label(model.navigation.folder.isEmpty ? String(localized: "Extract all contents") : String(localized: "Extract entire folder"), image: ArchiveActionIcon.extract)
+                    .font(.headline)
+            }
+            .disabled(!model.canExtract(scope))
+            .accessibilityIdentifier("extractFolderOrAll")
+            .listRowBackground(ArchivePalette.accent.opacity(0.09))
+
+            if let encoding = model.zipFilenameEncoding {
+                Menu {
+                    ForEach(ArchiveEncoding.filenameOptions) { option in
+                        Button(option.title) { model.changeZIPEncoding(option) }
+                            .accessibilityIdentifier("zipEncoding.\(option.rawValue)")
+                    }
+                } label: {
+                    AdaptiveValueRow("ZIP filename encoding", value: encoding.title)
+                }
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("zipEncoding")
+            }
+
+            Button { isSelectingEntries.toggle() } label: {
+                Label(isSelectingEntries ? String(localized: "Done selecting") : String(localized: "Select items"),
+                      systemImage: isSelectingEntries ? "checkmark.circle.fill" : "checklist")
+            }
+            .disabled(model.isBusy)
+            .accessibilityIdentifier("toggleExtractionSelection")
+
+            if !model.extractionSelection.isEmpty {
+                Button { requestExtraction(.items(model.extractionSelection)) } label: {
+                    Label(String(localized: "Extract selected items") + " (\(model.extractionSelection.count))", image: ArchiveActionIcon.extract)
+                }
+                .disabled(!model.canExtract(.items(model.extractionSelection)))
+                .accessibilityIdentifier("extractSelectedItems")
+                Button("Clear selection") { model.extractionSelection = [] }.disabled(model.isBusy)
+            }
+            if let location = model.extractionLocation, model.exportedEntryPath == nil {
+                Text(String(localized: "Extraction complete") + ": " + location).font(.caption)
+                    .accessibilityIdentifier("folderExtractionReceipt")
+            }
+        } footer: {
+            if !model.useExtractionStaging {
+                Text("Direct extraction may leave incomplete files. Replaced originals remain as backups.")
+            }
+        }
+    }
+
+    private func browserRow(_ item: BrowserItem) -> some View {
+        HStack(spacing: 8) {
+            if isSelectingEntries {
+                let selected = model.extractionSelection.contains(item.path)
+                Button {
+                    if selected { model.extractionSelection.remove(item.path) }
+                    else { model.extractionSelection.insert(item.path) }
+                } label: {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.borderless).disabled(model.isBusy)
+                .accessibilityLabel(String(localized: "Select item:") + " " + item.name)
+                .accessibilityValue(selected ? String(localized: "Selected") : String(localized: "Not selected"))
+                .accessibilityIdentifier("select.\(item.path)")
+            }
+            if item.isDirectory {
+                Button { model.enterFolder(item.path) } label: {
+                    HStack {
+                        ArchiveItemLabel(item: item)
+                        Image(systemName: "chevron.forward")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(UTType.folder.localizedDescription ?? "")
+                .accessibilityIdentifier("folder.\(item.path)")
+                .contextMenu {
+                    Button { requestExtraction(.folder(item.path)) } label: {
+                        Label("Extract entire folder", image: ArchiveActionIcon.extract)
+                    }.disabled(model.isBusy)
+                }
+            } else {
+                NavigationLink(value: item.path) {
+                    ArchiveItemLabel(item: item)
+                }
+                .accessibilityIdentifier("entry.\(item.path)")
+            }
+        }
     }
 
     private var openButton: some View {
@@ -251,6 +422,182 @@ struct RootView: View {
     private func requestExtraction(_ scope: ArchiveExtractionScope) {
         extractionScope = scope
         isDestinationChoicePresented = true
+    }
+}
+
+private struct ArchiveLanding: View {
+    let isBusy: Bool
+    let open: () -> Void
+    let create: () -> Void
+    let showTask: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                VStack(spacing: 24) {
+                    if !isBusy {
+                        ArchiveBrandMark(size: textSize.isAccessibilitySize ? 72 : 94)
+                        VStack(spacing: 10) {
+                            Text("Open an archive")
+                                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                                .tracking(-0.7)
+                                .multilineTextAlignment(.center)
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Choose an archive from Files or a cloud provider.")
+                                .font(.body)
+                                .foregroundStyle(ArchivePalette.supportingText)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { landingActions }
+                        VStack(spacing: 12) { landingActions }
+                    }
+                }
+                .padding(textSize.isAccessibilitySize ? 22 : 30)
+                .frame(maxWidth: .infinity)
+                .archiveGlassCard(cornerRadius: 32)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 9) {
+                        ArchiveFormatPill("ZIP")
+                        ArchiveFormatPill("RAR")
+                        ArchiveFormatPill("7z")
+                        ArchiveFormatPill("TAR")
+                        ArchiveFormatPill("ISO")
+                    }
+                    VStack(spacing: 9) {
+                        HStack(spacing: 9) {
+                            ArchiveFormatPill("ZIP")
+                            ArchiveFormatPill("RAR")
+                            ArchiveFormatPill("7z")
+                        }
+                        HStack(spacing: 9) {
+                            ArchiveFormatPill("TAR")
+                            ArchiveFormatPill("ISO")
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+
+                Label("Read archives from any provider available in Files, including external storage.", systemImage: "externaldrive.connected.to.line.below")
+                    .font(.footnote)
+                    .foregroundStyle(ArchivePalette.supportingText)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+            }
+            .frame(maxWidth: 590)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 28)
+            .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(UnitPoint(x: 0.5, y: 0.28), for: .alignment)
+        .background(ArchiveBackground())
+    }
+
+    @ViewBuilder private var landingActions: some View {
+        if isBusy {
+            secondaryButton
+            openButton
+        } else {
+            openButton
+            secondaryButton
+        }
+    }
+
+    private var openButton: some View {
+        Button(action: open) {
+            Label("Open an archive", systemImage: "folder.badge.plus")
+                .labelStyle(ArchivePrimaryActionLabelStyle())
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 28)
+        }
+        .controlSize(.large)
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(textSize.isAccessibilitySize ? .roundedRectangle(radius: 18) : .capsule)
+        .tint(ArchivePalette.primaryFill)
+        .keyboardShortcut("o", modifiers: .command)
+        .disabled(isBusy)
+        .accessibilityIdentifier("openArchive")
+    }
+
+    private var secondaryButton: some View {
+        Button(action: isBusy ? showTask : create) {
+            Group {
+                if isBusy {
+                    Label("View current task", systemImage: "list.bullet.rectangle")
+                } else {
+                    Label("Create archive", image: ArchiveActionIcon.create)
+                }
+            }
+            .font(.headline)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 28)
+        }
+        .controlSize(.large)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(textSize.isAccessibilitySize ? .roundedRectangle(radius: 18) : .capsule)
+        .accessibilityIdentifier(isBusy ? "currentTaskLanding" : "createArchiveLanding")
+    }
+}
+
+private struct ArchiveFormatPill: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(verbatim: title)
+            .font(.caption.weight(.semibold).monospaced())
+            .foregroundStyle(ArchivePalette.supportingText)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.78), in: Capsule())
+    }
+}
+
+private struct ArchiveItemLabel: View {
+    let item: BrowserItem
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var icon: (name: String, color: Color) {
+        if item.isDirectory { return ("folder.fill", ArchivePalette.accent) }
+        if item.entry?.isEncrypted == true { return ("lock.doc.fill", .purple) }
+        if item.entry?.isLink == true { return ("link", .secondary) }
+        switch ArchivePreviewKind.forPath(item.path) {
+        case .text: return ("doc.text.fill", .blue)
+        case .image: return ("photo.fill", .green)
+        case .audio: return ("waveform", .purple)
+        case .video: return ("film.fill", .indigo)
+        case nil: return ("doc.fill", .secondary)
+        }
+    }
+
+    var body: some View {
+        let symbol = icon
+        HStack(spacing: 10) {
+            Image(systemName: symbol.name)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(symbol.color)
+                .frame(width: 34, height: 34)
+                .background(symbol.color.opacity(0.12), in: .rect(cornerRadius: 9))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: item.name)
+                    .fontWeight(item.isDirectory ? .semibold : .regular)
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                    .truncationMode(.middle)
+                if let entry = item.entry {
+                    let size = entry.uncompressedSize.formatted(.byteCount(style: .file))
+                    Text(verbatim: entry.isEncrypted ? String(localized: "Encrypted") + " · " + size : size)
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -452,15 +799,17 @@ struct TaskView: View {
     @ObservedObject var model: WorkspaceModel
     var body: some View {
         Form {
-            Section("Status") {
-                Text(model.status)
-                if model.isBusy { Button("Cancel", role: .cancel, action: model.cancel).accessibilityIdentifier("cancelTask") }
+            if !model.isBusy {
+                Section("Status") { Text(model.status) }
             }
             PerformanceSection(model: model)
             if let location = model.extractionLocation {
                 Section("Export") { LabeledContent("Saved folder", value: location).textSelection(.enabled) }
             }
-        }.navigationTitle("Tasks")
+        }
+        .scrollContentBackground(.hidden)
+        .background(ArchiveBackground())
+        .navigationTitle("Tasks")
     }
 }
 
@@ -515,7 +864,10 @@ struct InformationView: View {
                 LabeledContent("Selection", value: model.navigation.selection ?? "—")
             }
             #endif
-        }.navigationTitle("Information")
+        }
+        .scrollContentBackground(.hidden)
+        .background(ArchiveBackground())
+        .navigationTitle("Information")
     }
 
     private var isRegularPhoneEnvironment: Bool {

@@ -104,8 +104,9 @@ enum DebugArchiveFixture {
                     bytes[index] = UInt8(truncatingIfNeeded: seed)
                 }
             }
-            // 128 MiB incompressible input, generated with a 256 KiB buffer.
-            for _ in 0..<512 { try output.write(contentsOf: block) }
+            // Use a longer transfer when the UI test needs to navigate between tabs before cancelling.
+            let blockCount = ProcessInfo.processInfo.arguments.contains("--long-task-ui-fixture") ? 4096 : 512
+            for _ in 0..<blockCount { try output.write(contentsOf: block) }
             try output.synchronize()
             return [file]
         }

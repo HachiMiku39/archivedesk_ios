@@ -6,8 +6,8 @@ in original link order, matching ArchiveRar/ArchiveCodecs/ArchiveMedia static li
 unsigned app resources without the executable. No Apple SDK, credentials,
 certificates or provisioning profiles are included.
 
-Original toolchain: Xcode 27.2 beta 27B5028f, iPhoneOS 27.2 SDK 24B5089g,
-Swift 6.4, target arm64-apple-ios26.0, Release Swift -O. Use that SDK to
+Original toolchain: Xcode 27.2 (27B52), iPhoneOS 27.2 SDK 24B8118,
+Swift 6.4.2, target arm64-apple-ios26.0, Release Swift -O. Use that SDK to
 preserve the original public API build and object compatibility; a different
 SDK is not the identical original build.
 
@@ -24,7 +24,7 @@ as `ArchiveDesk-@VERSION@-source.tar.gz` in the same Release. See that source's
 shasum -a 256 -c SHA256SUMS
 mkdir source
 tar -xzf /path/to/ArchiveDesk-@VERSION@-source.tar.gz -C source --strip-components=1
-export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 cd source
 # Creates work/rar-sources and applies checksum-pinned reproducible modifications.
 RAR_SLICES=ios-arm64 zsh scripts/build-rar-codecs.sh

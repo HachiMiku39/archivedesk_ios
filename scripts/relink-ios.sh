@@ -2,14 +2,13 @@
 # Run from an extracted ArchiveDesk device relink kit, not the project root.
 set -eu
 task_kit="${0:A:h}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-27.1-beta.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 task_rar="${1:-$task_kit/libraries/libArchiveRar.a}"
 task_codecs="${2:-$task_kit/libraries/libArchiveCodecs.a}"
 task_media="${3:-$task_kit/libraries/libArchiveMedia.a}"
 [[ -f "$task_rar" && -f "$task_codecs" && -f "$task_media" ]] || { print -u2 'Pass existing static libraries'; exit 1; }
 task_stage=$(mktemp -d "$task_kit/relinked.XXXXXX")
 task_sdk=$(xcrun --sdk iphoneos --show-sdk-path)
-task_swift="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphoneos"
 # Honor DEVELOPER_DIR rather than the machine's globally selected Xcode.
 task_swift="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphoneos"
 task_objects=()

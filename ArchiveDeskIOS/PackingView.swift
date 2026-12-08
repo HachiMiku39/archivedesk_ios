@@ -7,49 +7,127 @@ struct PackingView: View {
     @State private var sourcesPresented = false
     @State private var destinationChoice = false
     @State private var destinationPresented = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         Form {
-            Section("Sources") {
-                Text("Add files and folders from different locations. Each source is copied into a private snapshot; originals are not changed.")
-                Button { sourcesPresented = true } label: { Label("Add files or folders…", systemImage: "folder.badge.plus") }
-                    .disabled(model.isBusy).accessibilityIdentifier("addPackingSources")
+            Section {
+                Button { sourcesPresented = true } label: {
+                    Label("Add files or folders…", systemImage: "folder.badge.plus")
+                        .labelStyle(ArchivePrimaryActionLabelStyle())
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .tint(ArchivePalette.primaryFill)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("addPackingSources")
                 ForEach(model.packingSources) { source in
-                    VStack(alignment: .leading) {
-                        Text(verbatim: source.name)
-                        Text(source.bytes.formatted(.byteCount(style: .file))).font(.caption).foregroundStyle(.secondary)
-                    }.accessibilityIdentifier("packingSource.\(source.name)")
+                    HStack(spacing: 12) {
+                        Image(systemName: source.items.first?.isDirectory == true ? "folder" : "doc")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: source.name)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(source.bytes.formatted(.byteCount(style: .file)))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("packingSource.\(source.name)")
+                    .deleteDisabled(model.isBusy)
                 }.onDelete(perform: model.removePackingSources)
+            } header: {
+                HStack {
+                    Text("Sources")
+                    if !model.packingSources.isEmpty {
+                        Spacer()
+                        Text(model.packingSources.count, format: .number).monospacedDigit()
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            } footer: {
+                if model.packingSources.isEmpty {
+                    Text("Add files and folders from different locations. Each source is copied into a private snapshot; originals are not changed.")
+                }
             }
-            Section("Archive options") {
-                TextField("Archive name", text: $model.packingName)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .accessibilityIdentifier("packingName")
+            Section {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 14))
+                layout {
+                    Image(ArchiveActionIcon.create)
+                        .resizable().scaledToFit().padding(10)
+                        .frame(width: 52, height: 52)
+                        .foregroundStyle(.white)
+                        .background(
+                            LinearGradient(colors: [ArchivePalette.ink, ArchivePalette.teal],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 13)
+                        )
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Archive name").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        HStack(spacing: 6) {
+                            TextField("Archive name", text: $model.packingName)
+                                .font(.headline)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .accessibilityIdentifier("packingName")
+                            Text(verbatim: "." + model.packingFormat.rawValue)
+                                .font(.callout.monospaced()).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .padding(.vertical, 3)
                 Picker("Format", selection: $model.packingFormat) {
                     Text("ZIP").tag(PackingFormat.zip)
                     Text("TAR").tag(PackingFormat.tar)
                 }.pickerStyle(.segmented).accessibilityIdentifier("packingFormat")
-                Text("ZIP uses Deflate. TAR is uncompressed. Password creation and RAR creation are not available.").font(.footnote).foregroundStyle(.secondary)
                 Button { destinationChoice = true } label: {
                     Label("Create archive", image: ArchiveActionIcon.create)
+                        .labelStyle(ArchivePrimaryActionLabelStyle())
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 34)
                 }
-                    .disabled(model.isBusy || model.packingSources.isEmpty || model.packingName.isEmpty)
-                    .accessibilityIdentifier("createArchive")
-            }.disabled(model.isBusy)
-            if model.isBusy {
-                Section("Status") {
-                    Text(model.status)
-                    Button("Cancel", role: .cancel, action: model.cancel)
-                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .controlSize(.large)
+                .tint(ArchivePalette.primaryFill)
+                .disabled(model.packingSources.isEmpty || model.packingName.isEmpty)
+                .accessibilityIdentifier("createArchive")
+            } header: {
+                Text("Archive options")
+            } footer: {
+                Text("ZIP uses Deflate. TAR is uncompressed. Password creation and RAR creation are not available.")
             }
-            PerformanceSection(model: model)
+            .disabled(model.isBusy)
             if let receipt = model.packingReceipt {
-                Section("Export") {
-                    Label("Archive created", systemImage: "checkmark.circle").accessibilityIdentifier("packingReceipt")
-                    Text(verbatim: receipt).textSelection(.enabled)
+                Section {
+                    Label {
+                        Text("Archive created").font(.headline)
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    .accessibilityIdentifier("packingReceipt")
+                    Text(verbatim: receipt).font(.callout).textSelection(.enabled)
+                } header: {
+                    Text("Export")
+                } footer: {
                     Text("Open the destination in Files to view the archive.")
                 }
             }
+            if !model.isBusy { PerformanceSection(model: model) }
         }
+        .listSectionSpacing(.compact)
+        .scrollContentBackground(.hidden)
+        .background(ArchiveBackground())
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Create archive")
         .sheet(isPresented: $sourcesPresented) {
             PackingSourcePicker { urls in

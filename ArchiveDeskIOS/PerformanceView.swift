@@ -1,40 +1,79 @@
 import SwiftUI
 
+private extension ProcessMetrics {
+    var cpuText: String {
+        cpuPercent.map { ($0 / 100).formatted(.percent.precision(.fractionLength(1))) } ?? "—"
+    }
+
+    var ramText: String {
+        memoryBytes.map { $0.formatted(.byteCount(style: .memory)) } ?? "—"
+    }
+}
+
+private extension OperationMetrics {
+    var speedText: String {
+        let bytes = Int64(min(Double(Int64.max / 2), max(0, bytesPerSecond)))
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + "/s"
+    }
+
+    var processedText: String {
+        let amount = bytes.formatted(.byteCount(style: .file))
+        return total > 0 ? amount + " / " + total.formatted(.byteCount(style: .file)) : amount
+    }
+
+    var speedLabel: LocalizedStringKey { finished ? "Average speed" : "Speed" }
+}
+
 struct PerformanceSection: View {
     @ObservedObject var model: WorkspaceModel
     @ObservedObject private var metricsModel: PerformanceModel
+
     init(model: WorkspaceModel) {
         self.model = model
         self.metricsModel = model.performance
     }
+
     var body: some View {
         Section {
-            AdaptiveValueRow("App CPU", value: metricsModel.process.cpuPercent.map {
-                $0.formatted(.number.precision(.fractionLength(1))) + "%"
-            } ?? "—").accessibilityIdentifier("cpuUsage")
-            AdaptiveValueRow("App RAM", value: metricsModel.process.memoryBytes.map {
-                $0.formatted(.byteCount(style: .memory))
-            } ?? "—").accessibilityIdentifier("ramUsage")
+            if let metrics = metricsModel.transfer {
+                let processed = MetricReadout(title: "Processed", symbol: "externaldrive",
+                                             value: metrics.processedText, identifier: "processedBytes")
+                if model.isBusy && model.section == .tasks {
+                    // The pinned controls already show progress and speed on this tab.
+                    processed
+                } else {
+                    if let fraction = metrics.fraction {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("Progress").font(.subheadline)
+                                Spacer()
+                                Text(fraction, format: .percent.precision(.fractionLength(1)))
+                                    .font(.headline)
+                            }
+                            .accessibilityHidden(true)
+                            ProgressView(value: fraction)
+                                .accessibilityLabel("Progress")
+                                .accessibilityValue(Text(fraction, format: .percent.precision(.fractionLength(1))))
+                                .accessibilityIdentifier("operationProgress")
+                        }
+                        .tint(ArchivePalette.accent)
+                        .padding(.vertical, 4)
+                    }
+                    MetricPair(
+                        first: MetricReadout(title: metrics.speedLabel, symbol: "speedometer",
+                                             value: metrics.speedText, identifier: "operationSpeed"),
+                        second: processed
+                    )
+                }
+                AdaptiveValueRow("Elapsed", value: metrics.seconds.formatted(.number.precision(.fractionLength(1))) + " s")
+            }
+            MetricPair(
+                first: MetricReadout(title: "App CPU", symbol: "cpu", value: metricsModel.process.cpuText, identifier: "cpuUsage"),
+                second: MetricReadout(title: "App RAM", symbol: "memorychip", value: metricsModel.process.ramText, identifier: "ramUsage")
+            )
             if let headroom = metricsModel.process.headroomBytes {
                 AdaptiveValueRow("App memory headroom", value: headroom.formatted(.byteCount(style: .memory)))
             }
-            if let metrics = metricsModel.transfer {
-                if let fraction = metrics.fraction {
-                    ProgressView(value: fraction) {
-                        Text("Progress")
-                    } currentValueLabel: {
-                        Text(fraction.formatted(.percent.precision(.fractionLength(1))))
-                    }.accessibilityIdentifier("operationProgress")
-                } else if model.isBusy {
-                    ProgressView(model.status).accessibilityIdentifier("operationProgress")
-                }
-                AdaptiveValueRow(metrics.finished ? "Average speed" : "Speed", value: speed(metrics.bytesPerSecond))
-                    .accessibilityIdentifier("operationSpeed")
-                AdaptiveValueRow("Processed", value: metrics.bytes.formatted(.byteCount(style: .file))
-                    + (metrics.total > 0 ? " / " + metrics.total.formatted(.byteCount(style: .file)) : ""))
-                    .accessibilityIdentifier("processedBytes")
-                AdaptiveValueRow("Elapsed", value: metrics.seconds.formatted(.number.precision(.fractionLength(1))) + " s")
-            } else if model.isBusy { ProgressView(model.status) }
         } header: {
             Text("Performance")
         } footer: {
@@ -42,66 +81,164 @@ struct PerformanceSection: View {
         }
         .monospacedDigit()
     }
-    private func speed(_ value: Double) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(min(Double(Int64.max / 2), max(0, value))), countStyle: .file) + "/s"
+}
+
+private struct MetricReadout: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let value: String
+    let identifier: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: symbol).accessibilityHidden(true)
+                Text(title)
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: value).font(.headline).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(verbatim: value))
+        .accessibilityIdentifier(identifier)
     }
 }
 
-/// Keep active work visible even when a long source list pushes the Form's
-/// detailed metrics below the viewport. System safe areas own the placement.
+private struct MetricPair: View {
+    let first: MetricReadout
+    let second: MetricReadout
+    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 134
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 18) {
+                first.frame(minWidth: columnWidth, maxWidth: .infinity, alignment: .leading)
+                second.frame(minWidth: columnWidth, maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                first
+                second
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// A sibling of the tab's navigation content so the form keeps its own scrollable viewport.
 struct LiveOperationView: View {
     @ObservedObject var model: WorkspaceModel
     @ObservedObject private var metricsModel: PerformanceModel
-    init(model: WorkspaceModel) { self.model = model; metricsModel = model.performance }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    init(model: WorkspaceModel) {
+        self.model = model
+        metricsModel = model.performance
+    }
+
+    private var showsTaskDetail: Bool { model.section == .tasks }
+    private var progressID: String { showsTaskDetail ? "operationProgress" : "liveOperationProgress" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(model.status).accessibilityIdentifier("liveOperationStatus")
-                Spacer()
-                if let fraction = metricsModel.transfer?.fraction {
-                    Text(fraction.formatted(.percent.precision(.fractionLength(1))))
-                        .monospacedDigit().accessibilityIdentifier("liveOperationPercent")
-                }
-            }.font(.caption)
-            if let metrics = metricsModel.transfer {
-                if let fraction = metrics.fraction {
-                    ProgressView(value: fraction).accessibilityIdentifier("liveOperationProgress")
-                } else { ProgressView().accessibilityIdentifier("liveOperationProgress") }
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        transferText(metrics)
-                        Spacer()
-                        processedText(metrics)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if showsTaskDetail {
+                        status.accessibilityIdentifier("liveOperationStatus")
+                    } else {
+                        Button { model.section = .tasks } label: {
+                            HStack(spacing: 5) {
+                                status
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("Tasks"))
+                        .accessibilityValue(Text(verbatim: model.status))
+                        .accessibilityIdentifier("liveOperationStatus")
                     }
-                    VStack(alignment: .leading) { transferText(metrics); processedText(metrics) }
-                }.font(.caption).monospacedDigit()
-            } else { ProgressView() }
-            ViewThatFits(in: .horizontal) {
-                HStack { cpuText; Spacer(); ramText }
-                VStack(alignment: .leading) { cpuText; ramText }
-            }.font(.caption).monospacedDigit()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { primaryReadings }
+                            .fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 2) { primaryReadings }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(role: .cancel, action: model.cancel) {
+                    Text("Cancel")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(ArchivePalette.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(ArchivePalette.accent)
+                .fixedSize(horizontal: true, vertical: true)
+                .accessibilityIdentifier("liveCancelTask")
+            }
+            if let fraction = metricsModel.transfer?.fraction {
+                ProgressView(value: fraction)
+                    .accessibilityLabel("Progress")
+                    .accessibilityValue(Text(fraction, format: .percent.precision(.fractionLength(1))))
+                    .accessibilityIdentifier(progressID)
+            }
+            if !showsTaskDetail && !typeSize.isAccessibilitySize && verticalSizeClass != .compact {
+                // The status button opens Tasks when the secondary readings cannot fit in full.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        if let metrics = metricsModel.transfer {
+                            reading("Processed", value: metrics.processedText, identifier: "liveProcessedBytes")
+                        }
+                        reading("App CPU", value: metricsModel.process.cpuText, identifier: "liveCPUUsage")
+                        reading("App RAM", value: metricsModel.process.ramText, identifier: "liveRAMUsage")
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                }
+            }
         }
-        .padding(.horizontal).padding(.vertical, 8).frame(maxWidth: .infinity)
-        .background(.regularMaterial)
+        .font(.caption).monospacedDigit().tint(ArchivePalette.accent)
+        .frame(maxWidth: 740, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .archiveGlassCard(cornerRadius: 20)
+        .padding(.horizontal, 12).padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
     }
-    private var cpuText: some View {
-        Text(String(localized: "App CPU") + ": " + (metricsModel.process.cpuPercent.map {
-            $0.formatted(.number.precision(.fractionLength(1))) + "%"
-        } ?? "—")).accessibilityIdentifier("liveCPUUsage")
+
+    private var status: some View {
+        Text(verbatim: model.status)
+            .font(.subheadline.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
     }
-    private var ramText: some View {
-        Text(String(localized: "App RAM") + ": " + (metricsModel.process.memoryBytes.map {
-            $0.formatted(.byteCount(style: .memory))
-        } ?? "—")).accessibilityIdentifier("liveRAMUsage")
+
+    @ViewBuilder private var primaryReadings: some View {
+        if let fraction = metricsModel.transfer?.fraction {
+            Text(fraction, format: .percent.precision(.fractionLength(1)))
+                .font(.caption.bold()).foregroundStyle(ArchivePalette.accent)
+                .accessibilityIdentifier("liveOperationPercent")
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Progress")
+                .accessibilityIdentifier(progressID)
+        }
+        if let metrics = metricsModel.transfer {
+            Text(verbatim: metrics.speedText)
+                .font(.caption.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(Text(metrics.speedLabel))
+                .accessibilityValue(Text(verbatim: metrics.speedText))
+                .accessibilityIdentifier(showsTaskDetail ? "operationSpeed" : "liveOperationSpeed")
+        }
     }
-    private func transferText(_ metrics: OperationMetrics) -> some View {
-        Text(String(localized: "Speed") + ": " + ByteCountFormatter.string(
-            fromByteCount: Int64(min(Double(Int64.max / 2), max(0, metrics.bytesPerSecond))), countStyle: .file) + "/s")
-            .accessibilityIdentifier("liveOperationSpeed")
-    }
-    private func processedText(_ metrics: OperationMetrics) -> some View {
-        Text(String(localized: "Processed") + ": " + metrics.bytes.formatted(.byteCount(style: .file))
-             + (metrics.total > 0 ? " / " + metrics.total.formatted(.byteCount(style: .file)) : ""))
-            .accessibilityIdentifier("liveProcessedBytes")
+
+    private func reading(_ title: LocalizedStringKey, value: String, identifier: String) -> some View {
+        Text("\(Text(title).foregroundStyle(.secondary)) \(Text(verbatim: value).fontWeight(.semibold))")
+            .accessibilityLabel(Text(title))
+            .accessibilityValue(Text(verbatim: value))
+            .accessibilityIdentifier(identifier)
     }
 }

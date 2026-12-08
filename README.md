@@ -2,9 +2,9 @@
 
 ArchiveDesk 是面向 iPhone、iPad 和 iPhone Duo 自适应界面的压缩包浏览与安全解压工具。采用 SwiftUI 和进程内原生解码引擎，不依赖桌面版 7-Zip 命令行程序。
 
-当前测试版为 **0.3.4 Beta 2（build 12）**。当其他应用在等待覆盖确认时保存了文件，解压会停止并保留新版本。连续处理同名文件、取消 RAR 密码重试和快速拖动视频进度条时，界面会忽略上一项操作的迟到结果。[本版发布说明](docs/RELEASE-0.3.4-beta.2.md)
+当前测试版为 **0.3.5 Beta 1（build 13）**。首页可直接打开或创建压缩包。打包或解压时，可从首页进入当前任务，查看进度、速度或取消操作。任务栏和按钮适配辅助功能大字号与深浅色外观。[本版发布说明](docs/RELEASE-0.3.5-beta.1.md)
 
-最低系统：**iOS / iPadOS 26.0**。本版使用 Xcode 27.2 beta / iOS 27.2 SDK 构建。未签名，安装前需要自行重签。
+最低系统为 **iOS / iPadOS 26.0**。本版使用 Xcode 27.2 正式版与 iOS 27.2 SDK 构建。安装真机 IPA 前需要自行重签。
 
 本版继承 UDF / 混合 ISO、准备阶段进度、固定性能面板、存储检查、整目录及跨目录多选解压，以及 UTF-8 初始化修复。0.3.2 已在 iPad M4 真机验证本地 ZIP/TAR、大 ISO/ZIP SHA-256 往返及 exFAT USB 读写；本轮没有复测 USB/ISO，历史验证与遗留问题见 [真机测试记录](docs/PHYSICAL-QA-0.3.2.md)。
 
@@ -14,15 +14,15 @@ ArchiveDesk 是面向 iPhone、iPad 和 iPhone Duo 自适应界面的压缩包�
 
 ## 下载与安装
 
-下载 **build 12** 的未签名 arm64 真机 IPA。安装前使用自己的有效 Apple 证书与描述文件重签，或在 Xcode 选择自己的 Team 和 Bundle Identifier 后运行到设备。[下载 IPA](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.4-beta.2/ArchiveDesk-0.3.4-unsigned.ipa) · [全部附件与 SHA-256 校验清单](https://github.com/HachiMiku39/archivedesk_ios/releases/tag/v0.3.4-beta.2)
+下载 **build 13** 的未签名 arm64 真机 IPA。安装前使用自己的有效 Apple 证书与描述文件重签，或在 Xcode 选择自己的 Team 和 Bundle Identifier 后运行到设备。[下载 IPA](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.1/ArchiveDesk-0.3.5-unsigned.ipa) · [全部附件与 SHA-256 校验清单](https://github.com/HachiMiku39/archivedesk_ios/releases/tag/v0.3.5-beta.1)
 
-同一发布页提供对应源码 `ArchiveDesk-0.3.4-source.tar.gz`、静态重链接材料 `ArchiveDesk-0.3.4-relink-kit.tar.gz` 和 `ArchiveDesk-0.3.4-SHA256SUMS.txt`。请从同一个发布标签下载这些文件。
+同一发布页提供对应源码 `ArchiveDesk-0.3.5-source.tar.gz`、静态重链接材料 `ArchiveDesk-0.3.5-relink-kit.tar.gz` 和 `ArchiveDesk-0.3.5-SHA256SUMS.txt`。请从同一个发布标签下载这些文件。
 
 ## 本版验证
 
-188 项主机核心检查通过，覆盖直接与暂存解压、覆盖确认期间保存文件、取消密码操作、解码和进度更新。iPhone 18 Pro 模拟器（iOS 27.2）通过了连续覆盖、RAR 错误密码重试后预览与解压、取消密码返回浏览器三组界面测试。格式套件及 ZIP/TAR 打包解压回归也已通过。
+本版通过 188 项主机核心检查。iPhone Duo 模拟器覆盖了首页、浏览、创建、大字号下进入当前任务和取消任务。已在 iOS 27.2 的 Duo 模拟器安装并启动 build 13 的 Release 构建。
 
-本轮验证使用 Mac 主机与模拟器。iPad 上 exFAT 的读写记录来自 0.3.2 真机测试。外置盘拔出、网盘行为及并发移动目标父目录仍有待专项验证。[发布记录](docs/RELEASE-0.3.4-beta.2.md) · [历史真机记录](docs/PHYSICAL-QA-0.3.2.md)
+真机 IPA 面向 arm64 iPhone 和 iPad。本轮运行测试使用模拟器，实体 iPhone、iPad 和外置盘的历史结果见 [0.3.2 真机记录](docs/PHYSICAL-QA-0.3.2.md)。
 
 ## 已实现的功能
 
@@ -103,16 +103,16 @@ I/O 保持 256 KiB 分块，加入分块 autorelease pool；批量打包和来�
 
 用具备对应 SDK 的 Xcode 打开 `ArchiveDeskIOS.xcodeproj`，选择 `ArchiveDeskIOS` scheme。Duo 调试使用 `ArchiveDeskIOS-DuoDebug`。
 
-本版完整对应源码包含工程、依赖和构建脚本，并与同一发布页的重链接材料配套。[下载源码包](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.4-beta.2/ArchiveDesk-0.3.4-source.tar.gz)
+本版完整对应源码包含工程、依赖和构建脚本，并与同一发布页的重链接材料配套。[下载源码包](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.1/ArchiveDesk-0.3.5-source.tar.gz)
 
 仓库附带 XCFramework 和校验过的上游源码压缩包。编译应用不需要安装桌面 7-Zip。未签名 Release 示例：
 
 ```sh
-export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 zsh scripts/build-ios.sh iphoneos Release
 zsh scripts/package-unsigned-ipa.sh \
   "$PWD/work/Build-iphoneos-Release/Build/Products/Release-iphoneos/ArchiveDeskIOS.app" \
-  "$PWD/outputs/ArchiveDesk-0.3.4-unsigned.ipa"
+  "$PWD/outputs/ArchiveDesk-0.3.5-unsigned.ipa"
 ```
 
 若本地路径不同，调整 `DEVELOPER_DIR`。受限执行环境可能阻止 SwiftUI 宏插件或模拟器服务，请使用原生 Xcode 构建。签名分发请在 Xcode 选择自己的 Team，并按自己的描述文件与分发方式 Archive / Export。
@@ -152,8 +152,8 @@ RAR 后端包含 LGPL-2.1-or-later 与 unRAR 附加限制；Release 同时提供
 
 ## English summary
 
-ArchiveDesk 0.3.4 Beta 2 (build 12) browses and extracts archives and creates multi-source ZIP or TAR files on iOS and iPadOS 26 or later. It supports password-protected RAR4/RAR5 extraction, FFmpeg/dav1d media previews, music tags and album art, CPU/RAM usage and transfer progress.
+ArchiveDesk 0.3.5 Beta 1 (build 13) browses and extracts archives and creates multi-source ZIP or TAR files on iOS and iPadOS 26 or later. It supports password-protected RAR4/RAR5 extraction, FFmpeg/dav1d media previews, music tags and album art, CPU/RAM usage and transfer progress.
 
-Build 12 preserves a newer save made while an overwrite prompt is open, binds conflict answers to their extraction task, and discards outdated preview frames after a seek. Direct extraction into the selected directory is the default. Output staging and random subfolder names are separate settings.
+The home screen offers Open and Create actions. During an operation, Current Task opens its details. Progress, speed and Cancel remain accessible at larger text sizes. The archive browser and creation form also adapt to light and dark appearances.
 
-The core suite passed 188 checks. Three iPhone simulator UI scenarios covered repeated conflicts and encrypted RAR password handling. The unsigned arm64 device IPA requires re-signing. Download its matching source, relink kit and checksums from the same release.
+The core suite passed 188 checks. The build 13 Release app was installed and launched on the iPhone Duo simulator. The unsigned arm64 device IPA requires re-signing. Download its matching source, relink kit and checksums from the same release.
