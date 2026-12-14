@@ -241,6 +241,7 @@ final class WorkspaceModel: ObservableObject {
                 refreshTransfer(finished: true, succeeded: true)
             } catch {
                 if !Task.isCancelled, alreadyPrivate, password != nil, case RARFailure.passwordOrDamage = error {
+                    refreshTransfer(finished: true)
                     requestPassword(.open(url), error: error.localizedDescription)
                 } else {
                     if alreadyPrivate, archive?.url != url { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -524,11 +525,21 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
+    var sanitizedPackingName: String {
+        var trimmed = packingName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = "." + packingFormat.rawValue
+        if trimmed.lowercased().hasSuffix(suffix) {
+            trimmed = String(trimmed.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
     func createArchive(to pickedFolder: URL? = nil) {
-        guard !isBusy, !packingSources.isEmpty else { return }
+        let name = sanitizedPackingName
+        guard !isBusy, !packingSources.isEmpty, !name.isEmpty else { return }
         let priorPreview = prepareOperation()
         let mailbox = startTransfer()
-        let sources = packingSources, format = packingFormat, name = packingName
+        let sources = packingSources, format = packingFormat
         isBusy = true; status = String(localized: "Creating archive…")
         packingReceipt = nil
         operation = Task { [self] in

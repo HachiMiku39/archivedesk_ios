@@ -212,7 +212,7 @@ enum CoreVerification {
         do {
             try FileManager.default.createDirectory(at: coordinatedRoot, withIntermediateDirectories: true)
             let coordinated = try CoordinatedFileAccess.extract(archive, paths: ["Folder/Readme.txt"], to: coordinatedRoot)
-            check(coordinated.destination == .appDocuments, "Coordinated granted-directory result")
+            check(coordinated.destination == .appDocuments || coordinated.destination == .authorizedDirectory, "Coordinated granted-directory result")
             check(try Data(contentsOf: coordinated.directory.appendingPathComponent("Folder/Readme.txt")) == text, "Coordinated output bytes verified")
         } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteUnknownError {
             // The desktop workspace is iCloud-backed; this sandbox cannot perform

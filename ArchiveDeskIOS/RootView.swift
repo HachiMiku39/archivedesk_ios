@@ -191,22 +191,63 @@ struct RootView: View {
             .sheet(item: $model.extractionConflict, onDismiss: { model.finishConflictDismissal() }) { prompt in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("File already exists").font(.title2)
-                        Text(verbatim: prompt.path).textSelection(.enabled)
-                        Text("Replaced originals are kept as backups beside the output files.").font(.caption).foregroundStyle(.secondary)
-                        Button("Replace this file", role: .destructive) { model.resolveExtractionConflict(prompt, .replace) }
+                        HStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.title2)
+                                .foregroundStyle(.orange)
+                                .frame(width: 42, height: 42)
+                                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("File already exists").font(.title3.weight(.semibold))
+                                Text("Replaced originals are kept as backups beside the output files.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(verbatim: prompt.path)
+                            .font(.callout.monospaced())
+                            .textSelection(.enabled)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                        VStack(spacing: 10) {
+                            Button(role: .destructive) { model.resolveExtractionConflict(prompt, .replace) } label: {
+                                Text("Replace this file").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 28)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.roundedRectangle(radius: 12))
                             .accessibilityIdentifier("conflictReplace")
-                        Button("Replace all", role: .destructive) { model.resolveExtractionConflict(prompt, .replaceAll) }
+                            Button(role: .destructive) { model.resolveExtractionConflict(prompt, .replaceAll) } label: {
+                                Text("Replace all").font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 28)
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.roundedRectangle(radius: 12))
                             .accessibilityIdentifier("conflictReplaceAll")
-                        Button("Do not replace") { model.resolveExtractionConflict(prompt, .skip) }
+                            Button { model.resolveExtractionConflict(prompt, .skip) } label: {
+                                Text("Do not replace").font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 28)
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.roundedRectangle(radius: 12))
                             .accessibilityIdentifier("conflictSkip")
-                        Button("Cancel task", role: .cancel) { model.resolveExtractionConflict(prompt, .cancel) }
-                    }.buttonStyle(.bordered).padding(24).frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .contain).accessibilityIdentifier("extractionConflictSheet")
-                }.presentationDetents([.medium, .large]).interactiveDismissDisabled()
+                            Button(role: .cancel) { model.resolveExtractionConflict(prompt, .cancel) } label: {
+                                Text("Cancel task").frame(maxWidth: .infinity, minHeight: 28)
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.roundedRectangle(radius: 12))
+                        }
+                    }
+                    .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("extractionConflictSheet")
+                }
+                .background(ArchiveBackground())
+                .presentationDetents([.medium, .large])
+                .interactiveDismissDisabled()
             }
             .sheet(isPresented: $model.isPasswordPresented, onDismiss: model.finishPasswordDismissal) {
                 ArchivePasswordView(model: model)
+            }
+            .onChange(of: model.archive?.url) { _, _ in
+                isSelectingEntries = false
             }
             .onChange(of: scenePhase) { _, phase in
                 // Foreground-only MVP. Folding itself never cancels or resets state.
@@ -679,7 +720,12 @@ struct EntryDetailView: View {
         }
         if let location = model.extractionLocation, model.exportedEntryPath == entry.path {
             Section("Export") {
-                Label("Extraction complete", systemImage: "checkmark.circle").accessibilityIdentifier("extractionReceipt")
+                Label {
+                    Text("Extraction complete").font(.headline)
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                .accessibilityIdentifier("extractionReceipt")
                 AdaptiveValueRow("Saved folder", value: location).textSelection(.enabled)
                 Text("Open the destination in Files to view the extracted file.").foregroundStyle(.secondary)
             }
@@ -697,43 +743,103 @@ struct EntryPreview: View {
     let unlock: () -> Void
     @State private var scrubPosition = 0.0
     @State private var scrubbing = false
+    @State private var didDrag = false
     var body: some View {
         if media.phase == .locked {
-            VStack(spacing: 12) {
-                Label("Password required", systemImage: "lock.fill").accessibilityIdentifier("previewLocked")
-                if let message = media.message { Text(message).font(.footnote) }
-                else { Button("Unlock preview", action: unlock).accessibilityIdentifier("unlockPreview") }
-            }.padding()
+            VStack(spacing: 14) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(ArchivePalette.accent)
+                    .frame(width: 60, height: 60)
+                    .background(ArchivePalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                    .accessibilityHidden(true)
+                Label("Password required", systemImage: "lock.fill")
+                    .font(.headline)
+                    .accessibilityIdentifier("previewLocked")
+                if let message = media.message {
+                    Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                } else {
+                    Button(action: unlock) {
+                        Label("Unlock preview", systemImage: "key.fill")
+                            .font(.body.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(ArchivePalette.primaryFill)
+                    .accessibilityIdentifier("unlockPreview")
+                }
+            }.padding(20).frame(maxWidth: .infinity)
         } else if media.phase == .preparing {
-            ProgressView("Preparing preview…").accessibilityIdentifier("mediaPreparation").padding()
+            ProgressView("Preparing preview…").accessibilityIdentifier("mediaPreparation").padding(24)
         } else if media.phase == .failed {
             ContentUnavailableView("Preview unavailable", systemImage: "doc", description: Text(media.message ?? ""))
         } else if media.phase == .ready {
-            VStack(spacing: 12) {
+            VStack(spacing: 14) {
                 if let image = media.image {
                     Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
                         .frame(maxHeight: media.kind == .audio ? 280 : 360).accessibilityHidden(false)
                         .accessibilityLabel(media.kind == .audio ? "Album artwork" : "Decoded media image")
                         .accessibilityValue("\(image.width) × \(image.height)")
                         .accessibilityIdentifier(media.kind == .audio ? "musicArtwork" : "mediaImage")
-                } else if media.kind == .audio { Image(systemName: "waveform").font(.largeTitle).padding() }
+                } else if media.kind == .audio {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(LinearGradient(colors: [ArchivePalette.accent.opacity(0.20), ArchivePalette.teal.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 112, height: 112)
+                        Image(systemName: "waveform")
+                            .font(.system(size: 40, weight: .light))
+                            .foregroundStyle(ArchivePalette.accent)
+                    }
+                    .padding(.vertical, 6)
+                }
                 if media.kind != .image {
                     Button(action: media.togglePlaying) {
                         Label(media.isPlaying ? "Pause" : "Play", systemImage: media.isPlaying ? "pause.fill" : "play.fill")
-                    }.accessibilityIdentifier("mediaPlayPause")
-                    if let duration = media.info?.duration, duration > 0 {
-                        Slider(value: Binding(get: { scrubbing ? scrubPosition : min(media.position, duration) },
-                            set: { scrubPosition = $0 }), in: 0...duration, onEditingChanged: { editing in
-                                if editing { scrubPosition = media.position; scrubbing = true }
-                                else { scrubbing = false; media.seek(to: scrubPosition) }
-                            }).accessibilityLabel("Playback position").accessibilityIdentifier("mediaSeek")
+                            .font(.headline)
+                            .padding(.horizontal, 18)
                     }
-                    Text("\(time(media.position)) / \(time(media.info?.duration ?? 0))")
-                        .monospacedDigit().accessibilityIdentifier("mediaPosition")
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(ArchivePalette.primaryFill)
+                    .controlSize(.regular)
+                    .accessibilityIdentifier("mediaPlayPause")
+                    if let duration = media.info?.duration, duration > 0 {
+                        Slider(
+                            value: Binding(
+                                get: { scrubbing ? scrubPosition : min(media.position, duration) },
+                                set: { value in
+                                    scrubPosition = value
+                                    didDrag = true
+                                    if !scrubbing { media.seek(to: value) }
+                                }
+                            ),
+                            in: 0...duration,
+                            onEditingChanged: { editing in
+                                if editing {
+                                    if !didDrag { scrubPosition = media.position }
+                                    scrubbing = true
+                                } else {
+                                    scrubbing = false
+                                    didDrag = false
+                                    media.seek(to: scrubPosition)
+                                }
+                            }
+                        )
+                        .tint(ArchivePalette.accent)
+                        .accessibilityLabel("Playback position").accessibilityIdentifier("mediaSeek")
+                    }
+                    Text("\(time(scrubbing ? scrubPosition : media.position)) / \(time(media.info?.duration ?? 0))")
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("mediaPosition")
                 }
                 if let info = media.info {
                     Text([info.videoCodec, info.audioCodec].filter { !$0.isEmpty }.joined(separator: " / "))
-                        .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("mediaCodec")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        .accessibilityIdentifier("mediaCodec")
                     if media.kind == .audio {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Music tags").font(.headline)
@@ -755,18 +861,22 @@ struct EntryPreview: View {
                                 Text("Some music tags were shortened for preview safety.").font(.caption).foregroundStyle(.secondary)
                                     .accessibilityIdentifier("musicTagsLimited")
                             }
+                            Divider()
                             Text("Audio details").font(.headline)
                             AdaptiveValueRow("Sample rate", value: "\(info.sampleRate) Hz")
                             AdaptiveValueRow("Channels", value: String(info.channels))
                             if info.bitRate > 0 { AdaptiveValueRow("Bit rate", value: "\(info.bitRate / 1000) kb/s") }
                             Text("Tags are read-only. Embedded JPEG/PNG artwork only; no online lookup.")
                                 .font(.caption).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
             }.padding()
         } else if model.hasTextPreviewBytes {
-            VStack {
+            VStack(spacing: 10) {
                 Menu {
                     ForEach(ArchiveEncoding.allCases) { option in
                         Button(option.title) { model.changeTextEncoding(option) }
@@ -774,12 +884,16 @@ struct EntryPreview: View {
                     }
                 } label: {
                     LabeledContent("Text encoding", value: model.textEncoding.title)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
                 }.disabled(model.isBusy).accessibilityIdentifier("textEncoding").padding(.horizontal)
                 if let text = model.previewText {
                     ScrollView {
                         Text(verbatim: text).font(.body.monospaced()).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).padding()
-                    }.accessibilityIdentifier("textPreview")
+                    }
+                    .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityIdentifier("textPreview")
                 } else {
                     ContentUnavailableView("Preview unavailable", systemImage: "doc", description: Text("Cannot decode this text safely. Try another text encoding. Binary data is not displayed."))
                         .accessibilityIdentifier("textDecodingUnavailable")
@@ -820,7 +934,7 @@ struct InformationView: View {
     var body: some View {
         List {
             Section {
-                NavigationLink("Settings") {
+                NavigationLink {
                     Form {
                         Section("Extraction settings") {
                             Toggle("Create a new subfolder (random name)", isOn: Binding(get: { !model.mergeExtractedFiles }, set: { model.mergeExtractedFiles = !$0 }))
@@ -828,8 +942,15 @@ struct InformationView: View {
                             Toggle("Use extraction staging", isOn: $model.useExtractionStaging)
                                 .accessibilityIdentifier("useExtractionStaging")
                             Text("Both options are off by default. Direct extraction asks before replacing files; replaced originals are kept as backups.")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
-                    }.navigationTitle("Settings").disabled(model.isBusy)
+                    }
+                    .scrollContentBackground(.hidden)
+                    .background(ArchiveBackground())
+                    .navigationTitle("Settings")
+                    .disabled(model.isBusy)
+                } label: {
+                    Label("Settings", systemImage: "gearshape.fill")
                 }.accessibilityIdentifier("settingsLink")
             }
             Section("Formats") {

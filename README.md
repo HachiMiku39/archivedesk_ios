@@ -2,7 +2,7 @@
 
 ArchiveDesk 是面向 iPhone、iPad 和 iPhone Duo 自适应界面的压缩包浏览与安全解压工具。采用 SwiftUI 和进程内原生解码引擎，不依赖桌面版 7-Zip 命令行程序。
 
-当前测试版为 **0.3.5 Beta 1（build 13）**。首页可直接打开或创建压缩包。打包或解压时，可从首页进入当前任务，查看进度、速度或取消操作。任务栏和按钮适配辅助功能大字号与深浅色外观。[本版发布说明](docs/RELEASE-0.3.5-beta.1.md)
+当前测试版为 **0.3.5 Beta 2（build 14）**。多文件解压改用顺序读取，改进音视频跳转、密码重试和覆盖确认，并避免创建压缩包时重复添加扩展名。[本版发布说明](docs/RELEASE-0.3.5-beta.2.md)
 
 最低系统为 **iOS / iPadOS 26.0**。本版使用 Xcode 27.2 正式版与 iOS 27.2 SDK 构建。安装真机 IPA 前需要自行重签。
 
@@ -14,15 +14,15 @@ ArchiveDesk 是面向 iPhone、iPad 和 iPhone Duo 自适应界面的压缩包�
 
 ## 下载与安装
 
-下载 **build 13** 的未签名 arm64 真机 IPA。安装前使用自己的有效 Apple 证书与描述文件重签，或在 Xcode 选择自己的 Team 和 Bundle Identifier 后运行到设备。[下载 IPA](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.1/ArchiveDesk-0.3.5-unsigned.ipa) · [全部附件与 SHA-256 校验清单](https://github.com/HachiMiku39/archivedesk_ios/releases/tag/v0.3.5-beta.1)
+下载 **build 14** 的未签名 arm64 真机 IPA。安装前使用自己的有效 Apple 证书与描述文件重签，或在 Xcode 选择自己的 Team 和 Bundle Identifier 后运行到设备。[下载 IPA](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.2/ArchiveDesk-0.3.5-unsigned.ipa) · [全部附件与 SHA-256 校验清单](https://github.com/HachiMiku39/archivedesk_ios/releases/tag/v0.3.5-beta.2)
 
 同一发布页提供对应源码 `ArchiveDesk-0.3.5-source.tar.gz`、静态重链接材料 `ArchiveDesk-0.3.5-relink-kit.tar.gz` 和 `ArchiveDesk-0.3.5-SHA256SUMS.txt`。请从同一个发布标签下载这些文件。
 
 ## 本版验证
 
-本版通过 188 项主机核心检查。iPhone Duo 模拟器覆盖了首页、浏览、创建、大字号下进入当前任务和取消任务。已在 iOS 27.2 的 Duo 模拟器安装并启动 build 13 的 Release 构建。
+本版通过 188 项主机核心检查、50 项编码检查、20 项打包与 RAR 检查，以及多格式解压和重链接验证。
 
-真机 IPA 面向 arm64 iPhone 和 iPad。本轮运行测试使用模拟器，实体 iPhone、iPad 和外置盘的历史结果见 [0.3.2 真机记录](docs/PHYSICAL-QA-0.3.2.md)。
+真机 IPA 面向 arm64 iPhone 和 iPad。本次未复测真机或外置盘。历史验证见 [0.3.2 真机记录](docs/PHYSICAL-QA-0.3.2.md)。
 
 ## 已实现的功能
 
@@ -103,7 +103,7 @@ I/O 保持 256 KiB 分块，加入分块 autorelease pool；批量打包和来�
 
 用具备对应 SDK 的 Xcode 打开 `ArchiveDeskIOS.xcodeproj`，选择 `ArchiveDeskIOS` scheme。Duo 调试使用 `ArchiveDeskIOS-DuoDebug`。
 
-本版完整对应源码包含工程、依赖和构建脚本，并与同一发布页的重链接材料配套。[下载源码包](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.1/ArchiveDesk-0.3.5-source.tar.gz)
+本版完整对应源码包含工程、依赖和构建脚本，并与同一发布页的重链接材料配套。[下载源码包](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.2/ArchiveDesk-0.3.5-source.tar.gz)
 
 仓库附带 XCFramework 和校验过的上游源码压缩包。编译应用不需要安装桌面 7-Zip。未签名 Release 示例：
 
@@ -152,8 +152,8 @@ RAR 后端包含 LGPL-2.1-or-later 与 unRAR 附加限制；Release 同时提供
 
 ## English summary
 
-ArchiveDesk 0.3.5 Beta 1 (build 13) browses and extracts archives and creates multi-source ZIP or TAR files on iOS and iPadOS 26 or later. It supports password-protected RAR4/RAR5 extraction, FFmpeg/dav1d media previews, music tags and album art, CPU/RAM usage and transfer progress.
+ArchiveDesk 0.3.5 Beta 2 (build 14) browses and extracts archives and creates multi-source ZIP or TAR files on iOS and iPadOS 26 or later. It supports password-protected RAR4/RAR5 extraction, FFmpeg/dav1d media previews, music tags and album art, CPU/RAM usage and transfer progress.
 
 The home screen offers Open and Create actions. During an operation, Current Task opens its details. Progress, speed and Cancel remain accessible at larger text sizes. The archive browser and creation form also adapt to light and dark appearances.
 
-The core suite passed 188 checks. The build 13 Release app was installed and launched on the iPhone Duo simulator. The unsigned arm64 device IPA requires re-signing. Download its matching source, relink kit and checksums from the same release.
+The core suite passed 188 checks. The unsigned arm64 device IPA requires re-signing. Download its matching source, relink kit and checksums from the same release.

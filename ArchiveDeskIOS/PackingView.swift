@@ -26,15 +26,19 @@ struct PackingView: View {
                 .accessibilityIdentifier("addPackingSources")
                 ForEach(model.packingSources) { source in
                     HStack(spacing: 12) {
-                        Image(systemName: source.items.first?.isDirectory == true ? "folder" : "doc")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24)
+                        let isDir = source.items.first?.isDirectory == true
+                        Image(systemName: isDir ? "folder.fill" : "doc.fill")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(isDir ? ArchivePalette.accent : .secondary)
+                            .frame(width: 32, height: 32)
+                            .background((isDir ? ArchivePalette.accent : Color.secondary).opacity(0.12), in: .rect(cornerRadius: 8))
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: source.name)
+                                .fontWeight(isDir ? .semibold : .regular)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(source.bytes.formatted(.byteCount(style: .file)))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
                     .accessibilityElement(children: .combine)
@@ -78,9 +82,12 @@ struct PackingView: View {
                                 .font(.headline)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .accessibilityIdentifier("packingName")
-                            Text(verbatim: "." + model.packingFormat.rawValue)
-                                .font(.callout.monospaced()).foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
+                            let suffix = "." + model.packingFormat.rawValue
+                            if !model.packingName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasSuffix(suffix) {
+                                Text(verbatim: suffix)
+                                    .font(.callout.monospaced()).foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
                         }
                     }
                 }
@@ -99,7 +106,7 @@ struct PackingView: View {
                 .buttonBorderShape(.roundedRectangle(radius: 14))
                 .controlSize(.large)
                 .tint(ArchivePalette.primaryFill)
-                .disabled(model.packingSources.isEmpty || model.packingName.isEmpty)
+                .disabled(model.packingSources.isEmpty || model.sanitizedPackingName.isEmpty)
                 .accessibilityIdentifier("createArchive")
             } header: {
                 Text("Archive options")

@@ -290,7 +290,9 @@ enum MediaPreviewWorker {
                 } else {
                     // Wait for actual submitted media, not just a wall-clock duration.
                     while await !model.drain(generation: id, serial: serial, end: lastEnd) {
-                        try await Task.sleep(for: .milliseconds(10)); try Task.checkCancellation()
+                        let paused = await model.control(generation: id)?.playing == false
+                        try await Task.sleep(for: .milliseconds(paused ? 150 : 10))
+                        try Task.checkCancellation()
                     }
                 }
             } catch is CancellationError { throw CancellationError() }

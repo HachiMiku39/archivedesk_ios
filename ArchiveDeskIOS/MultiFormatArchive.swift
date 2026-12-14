@@ -247,25 +247,92 @@ struct MultiFormatArchive: Sendable {
         let staging = direct?.directory ?? outputRoot.appendingPathComponent(".ArchiveDesk-\(UUID().uuidString)", isDirectory: true)
         if direct == nil { try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false) }
         do {
+            var remainingFiles: [String: ArchiveEntry] = [:]
+            var pendingDirs: [String: ArchiveEntry] = [:]
             for entry in selected {
+                if entry.isDirectory { pendingDirs[entry.path] = entry }
+                else { remainingFiles[entry.path] = entry }
+            }
+            if !remainingFiles.isEmpty {
+                let reader = try NativeArchiveReader(url: url)
+                while !remainingFiles.isEmpty, let raw = try reader.next() {
+                    try Task.checkCancellation()
+                    let rawPath = try reader.path(raw)
+                    let isDir = archivedesk_entry_is_directory(raw) != 0
+                    if isDir && (rawPath.isEmpty || rawPath == ".") {
+                        guard archive_entry_symlink(raw) == nil, archive_entry_hardlink(raw) == nil else {
+                            throw ArchiveFailure.unsafePath(rawPath)
+                        }
+                        try reader.check(archive_read_data_skip(reader.pointer))
+                        continue
+                    }
+                    if isDir {
+                        let dirPath = rawPath.hasSuffix("/") ? rawPath : rawPath + "/"
+                        if let dirEntry = pendingDirs.removeValue(forKey: dirPath) {
+                            guard archive_entry_symlink(raw) == nil, archive_entry_hardlink(raw) == nil else {
+                                throw ArchiveFailure.unsafePath(dirPath)
+                            }
+                            if let direct {
+                                if direct.shouldWrite(dirEntry) {
+                                    try direct.prepare(dirEntry)
+                                    let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(dirEntry.path))
+                                    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                                }
+                            } else {
+                                let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(dirEntry.path))
+                                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                            }
+                        }
+                        try reader.check(archive_read_data_skip(reader.pointer))
+                        continue
+                    }
+                    guard let expected = remainingFiles.removeValue(forKey: rawPath) else {
+                        try reader.check(archive_read_data_skip(reader.pointer))
+                        continue
+                    }
+                    if let direct, !direct.shouldWrite(expected) {
+                        try reader.check(archive_read_data_skip(reader.pointer))
+                        meter.advance(Int(clamping: expected.uncompressedSize))
+                        continue
+                    }
+                    guard archivedesk_entry_is_regular(raw) != 0,
+                          archive_entry_symlink(raw) == nil, archive_entry_hardlink(raw) == nil,
+                          archive_entry_is_encrypted(raw) != 1 else { throw ArchiveFailure.unsafePath(rawPath) }
+                    if archive_entry_size_is_set(raw) != 0 {
+                        guard archive_entry_size(raw) >= 0, UInt64(archive_entry_size(raw)) == expected.uncompressedSize else {
+                            throw ArchiveFailure.malformed("Archive metadata changed between listing and extraction.")
+                        }
+                    }
+                    if let direct { try direct.prepare(expected) }
+                    let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(expected.path))
+                    try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    let handle = try StorageBudget.createFile(at: output)
+                    do {
+                        var crc: UInt32 = 0
+                        let written = try reader.consume(limit: expected.uncompressedSize) { chunk in
+                            crc = chunk.withUnsafeBytes { CRC32.update(crc, bytes: $0) }
+                            try handle.write(contentsOf: chunk)
+                            meter.advance(chunk.count)
+                        }
+                        guard written == expected.uncompressedSize else {
+                            throw ArchiveFailure.malformed("The archive output length is incorrect.")
+                        }
+                        if expected.hasCRC && crc != expected.crc32 { throw ArchiveFailure.crcMismatch(rawPath) }
+                        try handle.synchronize(); try handle.close()
+                    } catch { try? handle.close(); throw error }
+                }
+                guard remainingFiles.isEmpty else {
+                    throw ArchiveFailure.malformed("The selected archive entry could not be found.")
+                }
+            }
+            for entry in pendingDirs.values.sorted(by: { $0.path < $1.path }) {
                 try Task.checkCancellation()
                 if let direct {
-                    if !direct.shouldWrite(entry) { meter.advance(Int(clamping: entry.uncompressedSize)); continue }
+                    if !direct.shouldWrite(entry) { continue }
                     try direct.prepare(entry)
                 }
                 let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(entry.path))
-                if entry.isDirectory {
-                    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-                    continue
-                }
-                try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
-                let handle = try StorageBudget.createFile(at: output)
-                do {
-                    try NativeArchiveReader.stream(entry, from: url) {
-                        try handle.write(contentsOf: $0); meter.advance($0.count)
-                    }
-                    try handle.synchronize(); try handle.close()
-                } catch { try? handle.close(); throw error }
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
             }
             try Task.checkCancellation()
             if direct != nil { meter.complete(); return outputRoot }
