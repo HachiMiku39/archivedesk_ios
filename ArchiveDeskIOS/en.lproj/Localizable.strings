@@ -112,3 +112,7 @@
 "The destination changed while awaiting a conflict decision. Please try again." = "The destination changed while awaiting a conflict decision. Please try again.";
 "Staging uses the destination disk. Files are verified before publication." = "Staging uses the destination disk. Files are verified before publication.";
 "Stopped to protect app memory. Direct output may be incomplete; replaced originals remain as backups." = "Stopped to protect app memory. Direct output may be incomplete; replaced originals remain as backups.";
+"Saved" = "Saved";
+"Skipped" = "Skipped";
+"Reload preview" = "Reload preview";
+"Text preview is limited to 256 KiB. Extract the file to read it in full." = "Text preview is limited to 256 KiB. Extract the file to read it in full.";

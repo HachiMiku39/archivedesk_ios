@@ -139,13 +139,19 @@ enum CoreVerification {
                 for name in ["Folder/Readme.txt", "Folder/日本語.txt"] { try old.write(to: destination.appendingPathComponent(name)) }
                 var prompts = 0
                 do {
-                    let receipt = try container.extractForUser(outputRoot: destination, createOutputRoot: false, mergeExisting: true, useStaging: staged, conflict: { path in
+                    let measured = ProgressMailbox()
+                    let receipt = try container.extractForUser(outputRoot: destination, createOutputRoot: false,
+                        progress: { measured.update($0, $1) }, mergeExisting: true, useStaging: staged, conflict: { path in
                         prompts += 1
                         if mode == "cancel" { return .cancel }
                         if mode == "all" { return .replaceAll }
                         return path == "Folder/Readme.txt" ? .replace : .skip
                     })
-                    check(mode != "cancel" && receipt == destination, "Merged extraction returns selected directory")
+                    check(mode != "cancel" && receipt.directory == destination, "Merged extraction returns selected directory")
+                    let skipped = mode == "mixed" ? 1 : 0
+                    let savedBytes = UInt64(text.count + (skipped == 0 ? Data("日本語".utf8).count : 0))
+                    check(receipt.savedCount == 3 - skipped && receipt.skippedCount == skipped, "Mixed outcome counts include empty files")
+                    check(measured.read().bytes == savedBytes && measured.read().total == savedBytes, "Skipped bytes excluded from progress and speed")
                     check(prompts == (mode == "all" ? 1 : 2), "Replace all applies to the current task only")
                 } catch is CancellationError { check(mode == "cancel", "Conflict cancellation") }
                 check(try Data(contentsOf: destination.appendingPathComponent("Folder/Readme.txt")) == (mode == "cancel" ? old : text), "Replace or cancel preserves correct content")
@@ -157,7 +163,12 @@ enum CoreVerification {
                 check(try !FileManager.default.contentsOfDirectory(atPath: destination.path).contains { $0.hasPrefix(".ArchiveDesk-") || $0.hasPrefix("Extracted-") }, "No completed staging or random folder in merge mode")
                 check(mode != "cancel" || !FileManager.default.fileExists(atPath: destination.appendingPathComponent("empty.bin").path), "Cancel decisions precede output writes")
             }
-            let random = try container.extractForUser(outputRoot: root, mergeExisting: false, useStaging: staged, conflict: { _ in fatalError("Unexpected new-folder conflict") })
+            let skippedMeter = ProgressMailbox()
+            let skipped = try container.extractForUser(outputRoot: output, progress: { skippedMeter.update($0, $1) },
+                                                        mergeExisting: true, useStaging: staged, conflict: { _ in .skip })
+            check(skipped.allSkipped && skipped.skippedCount == 3 && skipped.savedCount == 0, "All entries skipped, including empty file")
+            check(skippedMeter.read().bytes == 0 && skippedMeter.read().total == 0, "No bytes to decode or publish")
+            let random = try container.extractForUser(outputRoot: root, mergeExisting: false, useStaging: staged, conflict: { _ in fatalError("Unexpected new-folder conflict") }).directory
             check(random != root && random.lastPathComponent.hasPrefix("Extracted-"), "Random folder remains optional")
             check(try Data(contentsOf: random.appendingPathComponent("Folder/Readme.txt")) == text, "Optional random folder bytes")
         }
@@ -367,6 +378,12 @@ enum CoreVerification {
         encryptedModel.finishPasswordDismissal()
         check(encryptedModel.mediaPreview.phase == .empty && !encryptedModel.isPasswordPresented,
               "Cancelling during sheet dismissal discards the submitted password action")
+        encryptedModel.select(secret.entries[0].path)
+        encryptedModel.setForeground(false)
+        encryptedModel.setForeground(true)
+        check(encryptedModel.mediaPreview.phase == .locked && !encryptedModel.isPasswordPresented &&
+              !encryptedModel.hasTextPreviewBytes, "Foreground never reuses a password or reopens a password sheet")
+        encryptedModel.setForeground(false)
         let retryDirectory = temporary.appendingPathComponent("password-retry")
         try FileManager.default.createDirectory(at: retryDirectory, withIntermediateDirectories: false)
         let retryURL = retryDirectory.appendingPathComponent("snapshot.zip")
@@ -376,6 +393,7 @@ enum CoreVerification {
         for _ in 0..<400 where encryptedModel.isBusy { try await Task.sleep(for: .milliseconds(5)) }
         check(!encryptedModel.isBusy && !FileManager.default.fileExists(atPath: retryDirectory.path),
               "Cancelling a password retry before decoder startup releases its private snapshot")
+        try await verifyTaskResults(container, root: root)
         let conflictModel = WorkspaceModel()
         let oldPrompt = ExtractionConflictPrompt(path: "same.txt")
         let newPrompt = ExtractionConflictPrompt(path: "same.txt")
@@ -401,6 +419,12 @@ enum CoreVerification {
         check(model.browserItems.count == 2, "Cached unfiltered rows restored")
         model.enterFolder("Folder"); model.select("Folder/Readme.txt")
         for _ in 0..<400 where model.previewText == nil { try await Task.sleep(for: .milliseconds(5)) }
+        model.changeTextEncoding(.utf8)
+        model.setForeground(false)
+        check(!model.hasTextPreviewBytes && model.previewText == nil, "Background clears decoded content")
+        model.setForeground(true)
+        for _ in 0..<400 where model.previewText == nil { try await Task.sleep(for: .milliseconds(5)) }
+        check(model.previewText == "ArchiveDesk\n" && model.textEncoding == .utf8, "Foreground restores plaintext and chosen encoding")
         let retained = model.navigation
         for _ in 0..<400 where model.isListing { try await Task.sleep(for: .milliseconds(5)) }
         check(model.selectedEntry?.path == "Folder/Readme.txt" && model.browserItems.count == 2 && !model.isListing,
@@ -430,6 +454,53 @@ enum CoreVerification {
         model.archive = try ArchiveContainer.open(url: archive.url)
         check(model.canExtract(.all), "New archive resets extraction availability caches")
         print("PASS: \(checks) archive, metrics, streaming, cancellation, Unicode, ZIP64 and workspace checks")
+    }
+
+    private static func verifyTaskResults(_ archive: ArchiveContainer, root: URL) async throws {
+        let model = WorkspaceModel()
+        model.archive = archive
+        let fm = FileManager.default
+        let a = root.appendingPathComponent("A", isDirectory: true)
+        let b = root.appendingPathComponent("B", isDirectory: true)
+        try fm.createDirectory(at: a.appendingPathComponent("Folder"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: b, withIntermediateDirectories: false)
+        let path = "Folder/Readme.txt"
+        let original = a.appendingPathComponent(path)
+        try Data("OLD".utf8).write(to: original)
+        func waitForTask() async throws {
+            for _ in 0..<1000 where model.isBusy {
+                if let prompt = model.extractionConflict {
+                    model.resolveExtractionConflict(prompt, .skip)
+                    model.finishConflictDismissal()
+                }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            check(!model.isBusy && model.errorMessage == nil, "Task result available")
+        }
+        let source = try PackingInput.snapshot(original, name: "Readme.txt", coordinated: false)
+        defer { try? fm.removeItem(at: source.snapshotDirectory) }
+        model.packingSources = [source]
+        model.extract(scope: .entry(path), to: a)
+        try await waitForTask()
+        check(model.status == String(localized: "Skipped") && model.extractionReceipt?.entryPath == path,
+              "Single skipped item has a specific receipt")
+        check(model.exportedURL == nil && model.taskSavedFolder == nil, "No false output link after skip")
+        check(model.transferMetrics?.succeeded == false && model.transferMetrics?.bytes == 0 &&
+              model.transferMetrics?.bytesPerSecond == 0, "Skip is neither success nor work")
+        check(try Data(contentsOf: original) == Data("OLD".utf8), "Skip keeps original bytes")
+        model.extract(scope: .entry("Folder/日本語.txt"), to: a)
+        try await waitForTask()
+        check(model.taskSavedFolder == "A/Folder", "Receipt points to the extracted file's actual parent")
+        model.createArchive(to: b)
+        check(model.extractionReceipt == nil && model.taskSavedFolder == nil, "New task clears the previous receipt")
+        try await waitForTask()
+        guard let folder = model.taskSavedFolder, let receipt = model.packingReceipt else { fatalError("Missing archive receipt") }
+        check(folder.hasPrefix("B/Packed-") && receipt == folder + "/Archive.zip", "Task and packing receipts agree")
+        check(fm.fileExists(atPath: root.appendingPathComponent(receipt).path), "Task receipt points to real output")
+        model.extract(scope: .all, to: a)
+        try await waitForTask()
+        check(model.packingReceipt == nil && model.taskSavedFolder == "A" &&
+              model.status.contains(String(localized: "Skipped")), "Mixed extraction replaces prior packing result")
     }
 }
 

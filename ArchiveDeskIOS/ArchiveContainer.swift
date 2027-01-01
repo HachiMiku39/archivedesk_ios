@@ -8,6 +8,9 @@ enum ArchiveContainer: Sendable {
 
     var url: URL { switch self { case .zip(let a): a.url; case .native(let a): a.url; case .rar(let a): a.url } }
     var entries: [ArchiveEntry] { switch self { case .zip(let a): a.entries; case .native(let a): a.entries; case .rar(let a): a.entries } }
+    var selectionIndex: ArchiveSelectionIndex {
+        switch self { case .zip(let a): a.selectionIndex; case .native(let a): a.selectionIndex; case .rar(let a): a.selectionIndex }
+    }
     var formatName: String { switch self { case .zip: "ZIP"; case .native(let a): a.formatName; case .rar(let a): a.formatName } }
     func requiresPassword(_ entry: ArchiveEntry) -> Bool {
         if case .rar(let rar) = self { return rar.requiresPassword(entry) }
@@ -41,24 +44,40 @@ enum ArchiveContainer: Sendable {
         case .rar(let a): try a.extract(paths: paths, outputRoot: outputRoot, createOutputRoot: createOutputRoot, password: password, progress: progress, direct: direct)
         }
     }
-    func extractForUser(paths: Set<String>? = nil, outputRoot: URL, createOutputRoot: Bool = true, password: String? = nil,
+    func extractForUser(paths: Set<String>? = nil, outputRoot: URL, createOutputRoot: Bool = true,
+                        destinationKind: DestinationKind = .appDocuments, password: String? = nil,
                         progress: @escaping ArchiveProgress = { _, _ in }, mergeExisting: Bool, useStaging: Bool = false,
-                        conflict: (String) throws -> ExtractionConflictChoice) throws -> URL {
-        if !useStaging {
-            if createOutputRoot { try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true) }
-            try ExtractionPublication.checkDirectory(outputRoot)
-            let destination = mergeExisting ? outputRoot : outputRoot.appendingPathComponent("Extracted-" + UUID().uuidString, isDirectory: true)
-            if !mergeExisting { try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false) }
-            let selected = entries.filter { paths == nil || paths!.contains($0.path) }
-            let direct = try DirectExtractionOutput(entries: selected, directory: destination, conflict: conflict)
-            return try extract(paths: paths, outputRoot: destination, createOutputRoot: false, password: password, progress: progress, direct: direct)
+                        conflict: (String) throws -> ExtractionConflictChoice) throws -> ExtractionResult {
+        try Task.checkCancellation()
+        let selected = paths.map { requested in entries.filter { requested.contains($0.path) } } ?? entries
+        if useStaging && !mergeExisting {
+            let decoded = try extract(paths: paths, outputRoot: outputRoot, createOutputRoot: createOutputRoot,
+                                      password: password, progress: progress)
+            return ExtractionResult(directory: decoded, destination: destinationKind, savedCount: selected.count, skippedCount: 0)
         }
-        let decoded = try extract(paths: paths, outputRoot: outputRoot, createOutputRoot: createOutputRoot, password: password, progress: progress)
-        guard mergeExisting else { return decoded }
+        if createOutputRoot { try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true) }
+        try ExtractionPublication.checkDirectory(outputRoot)
+        let destination = mergeExisting ? outputRoot : outputRoot.appendingPathComponent("Extracted-" + UUID().uuidString, isDirectory: true)
+        if !mergeExisting { try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false) }
+        let plan = try DirectExtractionOutput(entries: selected, directory: destination, conflict: conflict)
+        let result = ExtractionResult(directory: destination, destination: destinationKind,
+                                      savedCount: selected.count - plan.existingDirectories - plan.skipped.count,
+                                      skippedCount: plan.skipped.count)
+        try Task.checkCancellation()
+        if result.allSkipped {
+            progress(0, 0)
+            return result
+        }
+        // Trim skipped members once, ahead of every reader's capacity check.
+        // Solid codecs may still read through them to reach later members.
+        let included = plan.skipped.isEmpty ? paths : Set(selected.lazy.map(\.path).filter { !plan.skipped.contains($0) })
+        let decoded = try extract(paths: included, outputRoot: destination, createOutputRoot: false,
+                                  password: password, progress: progress, direct: useStaging ? nil : plan)
+        guard useStaging else { return result }
         do {
-            try ExtractionPublication.merge(decoded, into: outputRoot, conflict: conflict)
+            try ExtractionPublication.merge(decoded, using: plan)
             try FileManager.default.removeItem(at: decoded)
-            return outputRoot
+            return result
         } catch {
             let original = error
             if FileManager.default.fileExists(atPath: decoded.path) {

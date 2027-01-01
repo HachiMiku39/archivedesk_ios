@@ -45,27 +45,121 @@ enum WorkspaceSection: String, CaseIterable, Identifiable {
 enum CollisionPolicy: Sendable { case skip, replace, keepBoth }
 
 /// Capture the user's extraction scope before presenting a destination/password.
-/// Folder matching is component-boundary aware and includes empty directories.
 enum ArchiveExtractionScope: Equatable, Sendable {
     case entry(String), folder(String), items(Set<String>), all
+
+    /// Convenience for one-off callers without an open container. Interactive
+    /// callers use the index already attached to their archive snapshot.
     func entries(in archive: [ArchiveEntry]) -> [ArchiveEntry] {
-        switch self {
-        case .entry(let path): return archive.filter { $0.path == path }
-        case .folder(let path):
-            let prefix = path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/"
-            return archive.filter { $0.path.hasPrefix(prefix) }
-        case .items(let paths):
-            return archive.filter { entry in
-                var candidate = entry.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                if paths.contains(entry.path) || paths.contains(candidate) { return true }
-                while !candidate.isEmpty {
-                    candidate = (candidate as NSString).deletingLastPathComponent
-                    if paths.contains(candidate) || paths.contains(candidate + "/") { return true }
-                }
-                return false
-            }
-        case .all: return archive
+        guard let paths = try? ArchiveSelectionIndex(archive).paths(for: self) else { return [] }
+        return archive.filter { paths.contains($0.path) }
+    }
+}
+
+/// Built after validation on the opening worker. Retains just one COW reference
+/// to entries, sorted offsets and two prefix counts. A subtree occupies a
+/// contiguous interval, including an explicit empty directory if present.
+/// Never reorder entries sent to decoders (especially solid archives).
+struct ArchiveSelectionIndex: Sendable {
+    struct Availability: Equatable {
+        var allowed: Bool
+        var needsPassword: Bool
+    }
+    private let entries: [ArchiveEntry]
+    private let order: [Int]
+    private let unavailable: [Int32]
+    private let encrypted: [Int32]
+
+    init(_ entries: [ArchiveEntry], headersEncrypted: Bool = false) throws {
+        self.entries = entries
+        try Task.checkCancellation()
+        var comparisons = 0
+        let offsets = try entries.indices.sorted {
+            comparisons += 1
+            if comparisons.isMultiple(of: 4096) { try Task.checkCancellation() }
+            return entries[$0].path < entries[$1].path
         }
+        var blocked: [Int32] = [0], locked: [Int32] = [0]
+        blocked.reserveCapacity(entries.count + 1)
+        locked.reserveCapacity(entries.count + 1)
+        for offset in offsets {
+            try Task.checkCancellation()
+            let entry = entries[offset]
+            blocked.append(blocked[blocked.count - 1] + (entry.isExtractable ? 0 : 1))
+            locked.append(locked[locked.count - 1] + (headersEncrypted || entry.isEncrypted ? 1 : 0))
+        }
+        order = offsets
+        unavailable = blocked
+        encrypted = locked
+    }
+
+    private func lowerBound(_ key: String) -> Int {
+        var low = 0, high = order.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if entries[order[mid]].path < key { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
+    func entry(_ path: String) -> ArchiveEntry? {
+        let offset = lowerBound(path)
+        guard offset < order.count, entries[order[offset]].path == path else { return nil }
+        return entries[order[offset]]
+    }
+
+    private func range(_ path: String, directory: Bool? = nil) -> Range<Int> {
+        if directory != true {
+            let offset = lowerBound(path)
+            if offset < order.count, entries[order[offset]].path == path,
+               directory == false || !path.hasSuffix("/") { return offset..<(offset + 1) }
+            if directory == false { return 0..<0 }
+        }
+        guard !path.isEmpty else { return 0..<0 }
+        // In Swift string ordering the next scalar after "/" is "0".
+        // Using two lower bounds also handles filenames starting with a
+        // combining mark, for which Character-based hasPrefix can be false.
+        let folder = path.hasSuffix("/") ? String(path.dropLast()) : path
+        return lowerBound(folder + "/")..<lowerBound(folder + "0")
+    }
+
+    private func visit(_ scope: ArchiveExtractionScope, _ body: (Range<Int>) throws -> Void) rethrows {
+        switch scope {
+        case .entry(let path): try body(range(path, directory: false))
+        case .folder(let path): try body(range(path, directory: true))
+        case .items(let paths): for path in paths { try body(range(path)) }
+        case .all: try body(order.indices)
+        }
+    }
+
+    func availability(for scope: ArchiveExtractionScope) -> Availability {
+        var found = false, blocked = false, locked = false
+        visit(scope) { range in
+            found = found || !range.isEmpty
+            blocked = blocked || unavailable[range.upperBound] != unavailable[range.lowerBound]
+            locked = locked || encrypted[range.upperBound] != encrypted[range.lowerBound]
+        }
+        return Availability(allowed: found && !blocked, needsPassword: locked)
+    }
+
+    /// Materialize only for a confirmed operation, never on the UI thread.
+    func paths(for scope: ArchiveExtractionScope) throws -> Set<String> {
+        try Task.checkCancellation()
+        var ranges: [Range<Int>] = []
+        try visit(scope) { range in
+            try Task.checkCancellation()
+            if !range.isEmpty { ranges.append(range) }
+        }
+        var result = Set<String>()
+        var end = 0
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) where range.upperBound > end {
+            for offset in max(end, range.lowerBound)..<range.upperBound {
+                try Task.checkCancellation()
+                result.insert(entries[order[offset]].path)
+            }
+            end = range.upperBound
+        }
+        return result
     }
 }
 
@@ -204,15 +298,21 @@ enum ArchiveBrowser {
     }
     static func folderItems(entries: [ArchiveEntry], folder: String) throws -> [BrowserItem] {
         let prefix = folder.isEmpty ? "" : folder + "/"
+        let prefixLength = prefix.utf8.count
         var items: [String: BrowserItem] = [:]
         for entry in entries {
             try Task.checkCancellation()
-            guard entry.path.hasPrefix(prefix) else { continue }
-            let suffix = entry.path.dropFirst(prefix.count)
-            guard !suffix.isEmpty, let name = suffix.split(separator: "/").first else { continue }
-            let directory = suffix.contains("/")
+            // Separators are individual scalars even when the next filename
+            // begins with a combining mark. The validator preserves raw spelling.
+            let bytes = entry.path.utf8
+            guard bytes.starts(with: prefix.utf8) else { continue }
+            let suffix = bytes.dropFirst(prefixLength)
+            guard !suffix.isEmpty else { continue }
+            let end = suffix.firstIndex(of: UInt8(ascii: "/")) ?? suffix.endIndex
+            let name = String(decoding: suffix[..<end], as: UTF8.self)
+            let directory = end != suffix.endIndex
             let path = prefix + name
-            items[path] = BrowserItem(path: path, name: String(name), isDirectory: directory, entry: directory ? nil : entry)
+            items[path] = BrowserItem(path: path, name: name, isDirectory: directory, entry: directory ? nil : entry)
         }
         let sorted = items.values.sorted { $0.isDirectory != $1.isDirectory ? $0.isDirectory : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         try Task.checkCancellation()

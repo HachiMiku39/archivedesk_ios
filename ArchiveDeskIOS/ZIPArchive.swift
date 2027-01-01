@@ -25,6 +25,7 @@ private final class ZIPReader {
 struct ZIPArchive: Sendable {
   let url: URL
   let entries: [ArchiveEntry]
+  let selectionIndex: ArchiveSelectionIndex
   let dataBoundary: UInt64
   var filenameEncoding: ArchiveEncoding = .auto
 
@@ -155,7 +156,8 @@ struct ZIPArchive: Sendable {
       throw ArchiveFailure.malformed("The ZIP index length does not match its records.")
     }
     _ = try ArchiveSafety.validate(entries: entries, archiveBytes: reader.size)
-    return ZIPArchive(url: url, entries: entries, dataBoundary: directoryOffset, filenameEncoding: filenameEncoding)
+    return ZIPArchive(url: url, entries: entries, selectionIndex: try ArchiveSelectionIndex(entries),
+                      dataBoundary: directoryOffset, filenameEncoding: filenameEncoding)
   }
 
   private static func extraFields(_ extra: Data) throws -> [UInt16: Data] {
@@ -291,10 +293,7 @@ struct ZIPArchive: Sendable {
       let reader = try ZIPReader(url)
       for entry in selected {
         try Task.checkCancellation()
-        if let direct {
-          if !direct.shouldWrite(entry) { meter.advance(Int(clamping: entry.uncompressedSize)); continue }
-          try direct.prepare(entry)
-        }
+        try direct?.prepare(entry)
         let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(entry.path))
         if entry.isDirectory {
           try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

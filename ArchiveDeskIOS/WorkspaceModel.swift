@@ -17,6 +17,43 @@ struct LayoutDiagnostics: Equatable {
     var trailingInset: Double = 0
 }
 
+/// Only one task can own the visible result. Display paths are computed once,
+/// without inspecting external URLs after their coordinated grant has ended.
+struct ExtractionReceipt {
+    let entryPath: String?
+    let folder: String?
+    let output: URL?
+    let summary: String
+
+    init(_ result: ExtractionResult, scope: ArchiveExtractionScope, pickedFolder: URL?, merged: Bool) throws {
+        if case .entry(let path) = scope { entryPath = path } else { entryPath = nil }
+        if result.allSkipped {
+            folder = nil
+            output = nil
+            summary = String(localized: "Skipped") + (result.skippedCount == 1 ? "" : " " + result.skippedCount.formatted())
+            return
+        }
+        var location = pickedFolder?.lastPathComponent ?? (String(localized: "ArchiveDesk on this device") + "/Extractions")
+        if !merged { location += "/" + result.directory.lastPathComponent }
+        if let entryPath {
+            let relative = try ArchiveSafety.outputPath(entryPath)
+            output = result.directory.appendingPathComponent(relative)
+            let parent = (relative as NSString).deletingLastPathComponent
+            if !parent.isEmpty { location += "/" + parent }
+        } else { output = result.directory }
+        folder = location
+        if result.skippedCount > 0 {
+            summary = String(localized: "Saved") + " " + result.savedCount.formatted() + " · "
+                    + String(localized: "Skipped") + " " + result.skippedCount.formatted()
+        } else { summary = String(localized: "Extraction complete") }
+    }
+}
+
+private enum TaskOutput {
+    case extraction(ExtractionReceipt)
+    case packing(folder: String, filename: String)
+}
+
 @MainActor
 final class WorkspaceModel: ObservableObject {
     @Published var section: WorkspaceSection = .files
@@ -51,9 +88,20 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var hasTextPreviewBytes = false
     private var textPreviewBytes: Data?
     @Published var extractionSelection: Set<String> = []
-    @Published var exportedURL: URL?
-    @Published var exportedEntryPath: String?
-    @Published var extractionLocation: String?
+    @Published private var taskOutput: TaskOutput?
+    var extractionReceipt: ExtractionReceipt? {
+        if case .extraction(let receipt) = taskOutput { return receipt }
+        return nil
+    }
+    var exportedURL: URL? { extractionReceipt?.output }
+    var taskSavedFolder: String? {
+        if case .packing(let folder, _) = taskOutput { return folder }
+        return extractionReceipt?.folder
+    }
+    var packingReceipt: String? {
+        if case .packing(let folder, let filename) = taskOutput { return folder + "/" + filename }
+        return nil
+    }
     @Published var mergeExtractedFiles = !UserDefaults.standard.bool(forKey: "randomExtractionFolder") {
         didSet { UserDefaults.standard.set(!mergeExtractedFiles, forKey: "randomExtractionFolder") }
     }
@@ -66,7 +114,6 @@ final class WorkspaceModel: ObservableObject {
     @Published var packingSources: [PackingSource] = []
     @Published var packingFormat: PackingFormat = .zip
     @Published var packingName = "Archive"
-    @Published var packingReceipt: String?
     @Published var isPasswordPresented = false
     @Published var passwordError: String?
     let performance = PerformanceModel()
@@ -77,6 +124,9 @@ final class WorkspaceModel: ObservableObject {
     private var pendingConflictAnswer: (ExtractionConflictPrompt, ExtractionConflictChoice)?
     private var operation: Task<Void, Never>?
     private var previewOperation: Task<Void, Never>?
+    // A resume token never holds decoded content or a password.
+    private var suspendedPreview: (archive: URL, path: String, encoding: ArchiveEncoding)?
+    @Published private(set) var previewNeedsReload = false
     private var resourceMonitor: Task<Void, Never>?
     private var progressMailbox: ProgressMailbox?
     private var transferMeter: TransferMeter?
@@ -98,7 +148,7 @@ final class WorkspaceModel: ObservableObject {
 
     private func refreshSelection() {
         guard let path = navigation.selection else { selectedEntry = nil; return }
-        selectedEntry = archive?.entries.first { $0.path == path }
+        selectedEntry = archive?.selectionIndex.entry(path)
     }
     private func refreshBrowser(debounce: Bool = false) {
         browserOperation?.cancel()
@@ -127,7 +177,29 @@ final class WorkspaceModel: ObservableObject {
 
     func setForeground(_ active: Bool) {
         resourceMonitor?.cancel(); resourceMonitor = nil
-        if !active { cancel(); return }
+        if !active {
+            if suspendedPreview == nil, let archive, let entry = selectedEntry,
+               !entry.isDirectory, ArchivePreviewKind.forPath(entry.path) != nil {
+                suspendedPreview = (archive.url, entry.path, textEncoding)
+            }
+            cancel()
+            return
+        }
+        if let saved = suspendedPreview {
+            suspendedPreview = nil
+            if let archive, saved.archive == archive.url, let entry = selectedEntry, entry.path == saved.path {
+                if archive.requiresPassword(entry) {
+                    // Prompt only when the user explicitly chooses to unlock again.
+                    mediaPreview.lock()
+                } else if !isBusy, section == .files, ArchivePreviewKind.forPath(entry.path) == .text,
+                          MemoryPolicy.allowsNewWork(headroom: MemoryPolicy.headroom()) {
+                    loadPreview(entry.path, password: nil, encoding: saved.encoding)
+                } else {
+                    // Avoid re-extracting large media when unlocking the phone.
+                    previewNeedsReload = entry.isExtractable
+                }
+            }
+        }
         resourceMonitor = Task { [weak self] in
             var sampler = ProcessSampler()
             while !Task.isCancelled {
@@ -150,6 +222,9 @@ final class WorkspaceModel: ObservableObject {
         previewOperation?.cancel()
         mediaPreview.reset()
         clearTextPreview()
+        if let entry = selectedEntry, ArchivePreviewKind.forPath(entry.path) != nil {
+            previewNeedsReload = true
+        }
         if isBusy && !stoppedForMemory {
             stoppedForMemory = true
             operation?.cancel(); cancelExtractionConflicts()
@@ -165,6 +240,7 @@ final class WorkspaceModel: ObservableObject {
         // decoder needs draining; a memory warning releases the text as well.
         stoppedForMemory = false; performance.transfer = nil
         progressMailbox = nil; transferMeter = nil
+        taskOutput = nil
         return preview
     }
     private func waitForPreview(_ task: Task<Void, Never>?) async -> Bool {
@@ -231,9 +307,8 @@ final class WorkspaceModel: ObservableObject {
                 previewOperation?.cancel()
                 clearTextPreview()
                 let previous = archive?.url
-                archive = opened; navigation = ArchiveNavigation(); previewText = nil; exportedURL = nil
+                archive = opened; navigation = ArchiveNavigation(); previewText = nil
                 extractionSelection = []
-                exportedEntryPath = nil; extractionLocation = nil
                 columnVisibility = .all
                 compactColumn = .sidebar
                 if let previous, previous != opened.url { try? FileManager.default.removeItem(at: previous.deletingLastPathComponent()) }
@@ -255,12 +330,20 @@ final class WorkspaceModel: ObservableObject {
     func select(_ path: String?, password: String? = nil) {
         navigation.selection = path
         compactColumn = path == nil ? .sidebar : .detail
+        suspendedPreview = nil
+        loadPreview(path, password: password, encoding: .auto)
+    }
+    private func loadPreview(_ path: String?, password: String?, encoding: ArchiveEncoding) {
         let priorPreview = previewOperation
         previewOperation?.cancel(); clearTextPreview()
         let generation = mediaPreview.reset()
-        guard !isBusy, MemoryPolicy.allowsNewWork(headroom: MemoryPolicy.headroom()),
-              let archive, let entry = selectedEntry else { return }
-        guard !entry.isDirectory, let kind = ArchivePreviewKind.forPath(entry.path) else { return }
+        guard let archive, let entry = selectedEntry, !entry.isDirectory,
+              let kind = ArchivePreviewKind.forPath(entry.path) else { return }
+        guard !isBusy, MemoryPolicy.allowsNewWork(headroom: MemoryPolicy.headroom()) else {
+            previewNeedsReload = true
+            return
+        }
+        textEncoding = encoding
         if archive.requiresPassword(entry), password == nil {
             mediaPreview.lock()
             requestPassword(.preview(entry.path)); return
@@ -283,7 +366,7 @@ final class WorkspaceModel: ObservableObject {
             let worker = Task.detached { () async throws -> (Data?, String?) in
                 if kind == .text {
                     let bytes = try archive.previewTextBytes(entry, password: password)
-                    return (bytes, bytes.flatMap { ArchiveTextPreview.decode($0) })
+                    return (bytes, bytes.flatMap { ArchiveTextPreview.decode($0, encoding: encoding) })
                 }
                 guard entry.uncompressedSize <= 512 * 1024 * 1024,
                       kind != .image || entry.uncompressedSize <= 32 * 1024 * 1024 else { throw MediaPreviewFailure.limit }
@@ -317,6 +400,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     private func clearTextPreview() {
+        previewNeedsReload = false
         previewText = nil; textPreviewBytes = nil; hasTextPreviewBytes = false; textEncoding = .auto
     }
     func changeTextEncoding(_ encoding: ArchiveEncoding) {
@@ -358,8 +442,7 @@ final class WorkspaceModel: ObservableObject {
         case .items(let paths): if itemsExtractionAvailability?.paths == paths { return itemsExtractionAvailability!.allowed }
         case .entry: break
         }
-        let entries = scope.entries(in: archive.entries)
-        let allowed = !entries.isEmpty && entries.allSatisfy(\.isExtractable)
+        let allowed = archive.selectionIndex.availability(for: scope).allowed
         switch scope {
         case .all: allExtractionAvailability = allowed
         case .folder(let path): folderExtractionAvailability = (path, allowed)
@@ -371,23 +454,22 @@ final class WorkspaceModel: ObservableObject {
 
     func extract(scope: ArchiveExtractionScope, to pickedFolder: URL? = nil, password: String? = nil) {
         guard !isBusy, let archive else { return }
-        let entries = scope.entries(in: archive.entries)
-        guard !entries.isEmpty, entries.allSatisfy(\.isExtractable) else {
+        let availability = archive.selectionIndex.availability(for: scope)
+        guard availability.allowed else {
             errorMessage = String(localized: "This selection contains unavailable entries or an empty folder."); return
         }
-        let paths = Set(entries.map(\.path))
-        let needsPassword = entries.contains(where: archive.requiresPassword)
+        let needsPassword = availability.needsPassword
         if needsPassword, password == nil { requestPassword(.extract(scope, pickedFolder)); return }
         let priorPreview = prepareOperation()
         let mailbox = startTransfer()
-        isBusy = true; status = String(localized: "Extracting…"); exportedURL = nil
-        exportedEntryPath = nil; extractionLocation = nil
+        isBusy = true; status = String(localized: "Extracting…")
         let mergeExisting = mergeExtractedFiles
         let useStaging = useExtractionStaging
         operation = Task {
             guard await waitForPreview(priorPreview) else { return }
             let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Extractions", isDirectory: true)
             let worker = Task.detached(priority: .userInitiated) {
+                let paths = try archive.selectionIndex.paths(for: scope)
                 let progress: ArchiveProgress = { mailbox.update($0, $1) }
                 let conflict: (String) throws -> ExtractionConflictChoice = { path in
                     let prompt = ExtractionConflictPrompt(path: path)
@@ -400,20 +482,15 @@ final class WorkspaceModel: ObservableObject {
                     return try prompt.wait()
                 }
                 if let pickedFolder { return try CoordinatedFileAccess.extract(archive, paths: paths, to: pickedFolder, password: password, progress: progress, mergeExisting: mergeExisting, useStaging: useStaging, conflict: conflict) }
-                return ExtractionResult(directory: try archive.extractForUser(paths: paths, outputRoot: root, password: password, progress: progress, mergeExisting: mergeExisting, useStaging: useStaging, conflict: conflict), destination: .appDocuments)
+                return try archive.extractForUser(paths: paths, outputRoot: root, password: password, progress: progress, mergeExisting: mergeExisting, useStaging: useStaging, conflict: conflict)
             }
             do {
                 let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                if case .entry(let path) = scope {
-                    exportedURL = result.directory.appendingPathComponent(try ArchiveSafety.outputPath(path))
-                    exportedEntryPath = path
-                } else { exportedURL = result.directory; exportedEntryPath = nil }
                 if case .items = scope { extractionSelection = [] }
-                // Display the receipt only; do not read the external URL after its grant ends.
-                extractionLocation = (pickedFolder?.lastPathComponent ?? String(localized: "ArchiveDesk on this device"))
-                    + (mergeExisting ? "" : "/" + result.directory.lastPathComponent)
-                status = String(localized: "Extraction complete")
-                refreshTransfer(finished: true, succeeded: true)
+                let receipt = try ExtractionReceipt(result, scope: scope, pickedFolder: pickedFolder, merged: mergeExisting)
+                taskOutput = .extraction(receipt)
+                status = receipt.summary
+                refreshTransfer(finished: true, succeeded: !result.allSkipped)
             } catch {
                 refreshTransfer(finished: true)
                 if Task.isCancelled { finish(CancellationError(), directExtraction: !useStaging) }
@@ -489,17 +566,20 @@ final class WorkspaceModel: ObservableObject {
                 var added: [PackingSource] = []
                 var success = false
                 defer { if !success { for source in added { try? FileManager.default.removeItem(at: source.snapshotDirectory) } } }
-                var names = Set(existing.map(\.name))
-                var copied: UInt64 = 0
+                var names = try PackingInput.Names(existing.lazy.map(\.name))
+                var budget = PackingInput.Budget()
+                for source in existing { try budget.include(source) }
+                let existingBytes = budget.bytes
                 for url in urls {
                     try Task.checkCancellation()
-                    let name = try PackingInput.uniqueName(url.lastPathComponent, used: names)
-                    let priorBytes = copied
-                    let source = try PackingInput.snapshot(url, name: name, progress: { bytes, _ in mailbox.update(priorBytes + bytes, 0) })
-                    copied += source.bytes
-                    added.append(source); names.insert(name)
-                    _ = try ArchiveSafety.validate(entries: (existing + added).lazy.flatMap(\.items).map(\.entry), archiveBytes: 0)
+                    let name = try names.reserve(url.lastPathComponent)
+                    let priorBytes = budget.bytes - existingBytes
+                    let source = try PackingInput.snapshot(url, name: name, prior: budget,
+                                                           progress: { bytes, _ in mailbox.update(priorBytes + bytes, 0) })
+                    added.append(source)
+                    try budget.include(source)
                 }
+                _ = try ArchiveSafety.validate(entries: (existing + added).lazy.flatMap(\.items).map(\.entry), archiveBytes: 0)
                 try Task.checkCancellation(); success = true
                 return added
             }
@@ -509,7 +589,7 @@ final class WorkspaceModel: ObservableObject {
                     for source in added { try? FileManager.default.removeItem(at: source.snapshotDirectory) }
                     throw CancellationError()
                 }
-                packingSources += added; packingReceipt = nil
+                packingSources += added
                 status = String(localized: "Files ready")
                 refreshTransfer(finished: true, succeeded: true)
             } catch { finish(error) }
@@ -541,7 +621,6 @@ final class WorkspaceModel: ObservableObject {
         let mailbox = startTransfer()
         let sources = packingSources, format = packingFormat
         isBusy = true; status = String(localized: "Creating archive…")
-        packingReceipt = nil
         operation = Task { [self] in
             guard await waitForPreview(priorPreview) else { return }
             let progress: ArchiveProgress = { mailbox.update($0, $1) }
@@ -555,8 +634,9 @@ final class WorkspaceModel: ObservableObject {
             }
             do {
                 let url = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                packingReceipt = (pickedFolder?.lastPathComponent ?? String(localized: "ArchiveDesk on this device"))
-                    + "/" + url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
+                let root = pickedFolder?.lastPathComponent ?? (String(localized: "ArchiveDesk on this device") + "/Archives")
+                taskOutput = .packing(folder: root + "/" + url.deletingLastPathComponent().lastPathComponent,
+                                      filename: url.lastPathComponent)
                 status = String(localized: "Archive created")
                 refreshTransfer(finished: true, succeeded: true)
             } catch { finish(error) }

@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h:h}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 task_codecs="$PWD/Vendor/ArchiveCodecs.xcframework/macos-arm64"
 task_rar="$PWD/Vendor/ArchiveRar.xcframework/macos-arm64"
 mkdir -p work/bin work/ModuleCache

@@ -123,6 +123,8 @@ struct PackingView: View {
                     }
                     .accessibilityIdentifier("packingReceipt")
                     Text(verbatim: receipt).font(.callout).textSelection(.enabled)
+                        .accessibilityLabel(Text(verbatim: receipt))
+                        .accessibilityIdentifier("packingOutputPath")
                 } header: {
                     Text("Export")
                 } footer: {

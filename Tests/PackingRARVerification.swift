@@ -3,6 +3,19 @@ import CArchive
 
 @main
 enum PackingRARVerification {
+    static func verifyMetadata(_ url: URL) throws {
+        let reader = try NativeArchiveReader(url: url)
+        var seen = Set<String>()
+        while let entry = try reader.next() {
+            let path = try reader.path(entry)
+            guard path == "SourceA/" || path == "other.txt" else { continue }
+            seen.insert(path)
+            precondition(archive_entry_perm(entry) == (path == "other.txt" ? 0o755 : 0o750), "lost ordinary mode or retained privileged bits")
+            precondition(archive_entry_mtime(entry) == 1_600_000_000, "lost original modification time")
+        }
+        precondition(seen == ["SourceA/", "other.txt"])
+    }
+
     static func main() async throws {
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("work/Packing-RAR-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -12,17 +25,24 @@ enum PackingRARVerification {
         try Data("first source 日本語\n".utf8).write(to: folder.appendingPathComponent("中文.txt"))
         let other = root.appendingPathComponent("other.txt")
         try Data("second source\n".utf8).write(to: other)
+        let stamp = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes([.modificationDate: stamp, .posixPermissions: 0o750], ofItemAtPath: folder.path)
+        try FileManager.default.setAttributes([.modificationDate: stamp, .posixPermissions: 0o1755], ofItemAtPath: other.path)
         let first = try PackingInput.snapshot(folder, name: "SourceA", coordinated: false)
         let second = try PackingInput.snapshot(other, name: "other.txt", coordinated: false)
         defer {
             try? FileManager.default.removeItem(at: first.snapshotDirectory)
             try? FileManager.default.removeItem(at: second.snapshotDirectory)
         }
+        // Later source changes must not change the private snapshot metadata.
+        try FileManager.default.setAttributes([.modificationDate: Date(), .posixPermissions: 0o600], ofItemAtPath: other.path)
         for format in PackingFormat.allCases {
             let packProgress = ProgressMailbox(), extractProgress = ProgressMailbox()
             let packed = try ArchivePacker.create(sources: [first, second], format: format, name: "Mixed", in: root,
                                                  progress: { packProgress.update($0, $1) })
             precondition(packProgress.read().bytes == first.bytes + second.bytes && packProgress.read().total == first.bytes + second.bytes)
+            try verifyMetadata(packed)
+            print("PASS: \(format) preserves file and directory times and permissions while clearing special bits")
             let archive = try ArchiveContainer.open(url: packed)
             precondition(archive.entries.contains { $0.path == "SourceA/空文件夹/" })
             let dest = try archive.extract(outputRoot: root, progress: { extractProgress.update($0, $1) })
@@ -87,8 +107,26 @@ enum PackingRARVerification {
             precondition(archivedesk_codec_live_bytes() == 0)
             print("PASS: 20 MiB local folder -> \(format) -> extraction, bounded block comparison and released allocations")
         }
-        let renamed = try PackingInput.uniqueName("OTHER.txt", used: ["other.txt"])
+        var names = try PackingInput.Names(["other.txt", "other (3).txt", "é"])
+        let renamed = try names.reserve("OTHER.txt")
         precondition(renamed == "OTHER (2).txt")
+        let unicode = try names.reserve("e\u{301}")
+        precondition(unicode == "é (2)")
+        for index in 4...1000 {
+            let duplicate = try names.reserve("Other.txt")
+            precondition(duplicate == "Other (\(index)).txt")
+        }
+        do { _ = try names.reserve("../unsafe"); fatalError("unsafe source name accepted") } catch ArchiveFailure.unsafePath { }
+        var limit = PackingInput.Budget()
+        try limit.include(path: "full", size: ArchiveSafety.maximumExpandedBytes)
+        let beforeFailure = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        do {
+            _ = try PackingInput.snapshot(other, name: "test", coordinated: false, temporaryRoot: root, prior: limit)
+            fatalError("cross-source byte limit ignored")
+        } catch ArchiveFailure.resourceLimit { }
+        let afterLimit = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        precondition(Set(beforeFailure) == Set(afterLimit))
+        print("PASS: batch name reservation, Unicode aliases, cumulative byte limit and cleanup")
         do { _ = try ArchivePacker.create(sources: [first, first], format: .zip, name: "Bad", in: root); fatalError("duplicate accepted") } catch { }
         do { _ = try ArchivePacker.create(sources: [first], format: .tar, name: "../Bad", in: root); fatalError("unsafe name accepted") } catch { }
         print("PASS: duplicate roots and unsafe output names rejected")

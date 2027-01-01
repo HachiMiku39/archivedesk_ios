@@ -1,5 +1,9 @@
 # iPhone Duo debug guide
 
+For [0.3.5 Beta 3](RELEASE-0.3.5-beta.3.md), the iOS 27.3 device and simulator builds enable `DUO_SDK`. The debug build also reports hinge changes. The deployment target remains 26.0. When retesting, check both compilation conditions and runtime availability. Use Device Hub to change the pose with a file selected and verify the same preview on both displays.
+
+## Historical notes
+
 Updated 2026-10-06 (Asia/Shanghai). Duo-specific validation uses Xcode 27.1 beta (27A9269); the Xcode 27.2 beta 2 (27B5028f) standard-layout branch was separately built and tested on the same Duo runtime. Deployment target remains 26.0, device family 1 and 2. See [0.3.0 optimization record](OPTIMIZATION-0.3.0.md) for the latest ordinary iPhone/iPad results and Apple documentation.
 
 User verification on 2026-10-04 confirms the Duo outer display rotates correctly at 0°, 90° and 270°. This supersedes the current product-level rotation concern; the historical XCTest window-axis assertion failure remains recorded below as a test-driver discrepancy, not an unresolved user-observed rendering failure. No new automated pass is inferred from this report.

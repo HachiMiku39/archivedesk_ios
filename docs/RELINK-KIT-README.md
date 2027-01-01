@@ -6,10 +6,9 @@ in original link order, matching ArchiveRar/ArchiveCodecs/ArchiveMedia static li
 unsigned app resources without the executable. No Apple SDK, credentials,
 certificates or provisioning profiles are included.
 
-Original toolchain: Xcode 27.2 (27B52), iPhoneOS 27.2 SDK 24B8118,
-Swift 6.4.2, target arm64-apple-ios26.0, Release Swift -O. Use that SDK to
-preserve the original public API build and object compatibility; a different
-SDK is not the identical original build.
+The original build used Xcode @XCODE@ (@XCODE_BUILD@), iPhoneOS @SDK@ SDK
+@SDK_BUILD@ and Swift @SWIFT@ for arm64-apple-ios26.0 with Release Swift -O.
+Use the same SDK and toolchain for object compatibility.
 
 `CodecNotices.txt` retains full third-party terms. `modified-rar-sources.tar.gz`
 contains all six modified upstream files, including the UDF metadata limits in

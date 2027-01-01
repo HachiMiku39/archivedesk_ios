@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h:h}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 mkdir -p work/bin
 xcrun clang -Wall -Wextra -Werror Tests/VideoPreviewLimitVerification.c -I Vendor/MediaSupport \
   -L Vendor/ArchiveMedia.xcframework/macos-arm64 -lArchiveMedia -lz -liconv \

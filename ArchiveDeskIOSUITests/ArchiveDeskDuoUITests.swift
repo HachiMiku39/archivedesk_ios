@@ -338,7 +338,7 @@ final class ArchiveDeskDuoUITests: XCTestCase {
     func testExtractionMetrics() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--demo-archive", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--demo-archive", "-randomExtractionFolder", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let folder = app.descendants(matching: .any)["folder.Documents"].firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 15)); folder.tap()
@@ -423,7 +423,7 @@ final class ArchiveDeskDuoUITests: XCTestCase {
     @MainActor
     func testPasswordPromptCancellationReturnsToBrowser() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--demo-archive", "--fixture-rar-headers", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--demo-archive", "--fixture-rar-headers", "-randomExtractionFolder", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertTrue(app.secureTextFields["archivePassword"].firstMatch.waitForExistence(timeout: 15))
         let cancel = app.buttons["Cancel"].firstMatch
@@ -461,11 +461,21 @@ final class ArchiveDeskDuoUITests: XCTestCase {
             XCTAssertTrue(receipt.waitForExistence(timeout: 10), app.debugDescription)
             // A visible Export header does not instantiate the following lazy
             // Form row on every viewport. Scroll to the actual output path.
-            let outputPath = app.staticTexts.containing(NSPredicate(format: "label ENDSWITH %@", "." + format.lowercased())).firstMatch
+            let outputPath = app.descendants(matching: .any)["packingOutputPath"].firstMatch
             for _ in 0..<5 where !outputPath.exists { app.collectionViews.firstMatch.swipeUp() }
             XCTAssertTrue(outputPath.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertFalse(app.alerts.firstMatch.exists, app.debugDescription)
             capture(app, name: "Multi-source " + format + " creation")
+            let path = outputPath.label
+            XCTAssertTrue(path.hasSuffix("/Archive." + format.lowercased()), "Unexpected packing path: " + path)
+            let expectedFolder = (path as NSString).deletingLastPathComponent
+            XCTAssertTrue(expectedFolder.hasPrefix("ArchiveDesk on this device/Archives/Packed-"), expectedFolder)
+            app.buttons["Tasks"].firstMatch.tap()
+            let folder = app.descendants(matching: .any)["taskSavedFolder"].firstMatch
+            if !folder.waitForExistence(timeout: 3) { app.swipeUp() }
+            XCTAssertTrue(folder.waitForExistence(timeout: 6))
+            XCTAssertEqual(folder.value as? String, expectedFolder)
+            capture(app, name: "Task saved folder " + format)
             app.terminate()
         }
     }
@@ -473,7 +483,7 @@ final class ArchiveDeskDuoUITests: XCTestCase {
     @MainActor
     func testPasswordRARHeadersRetryPreviewAndExtraction() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--demo-archive", "--fixture-rar-headers", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--demo-archive", "--fixture-rar-headers", "-randomExtractionFolder", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         try submitFixturePassword("wrong", in: app)
         XCTAssertTrue(app.descendants(matching: .any)["passwordError"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
@@ -530,6 +540,69 @@ final class ArchiveDeskDuoUITests: XCTestCase {
     }
 
     @MainActor
+    func testSkippingSingleFileClearsSuccessReceipt() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo-archive", "--fixture-single-conflict", "-randomExtractionFolder", "NO",
+                               "-useExtractionStaging", "NO", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "entry.Skip-")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 15))
+        note.tap()
+        let success = app.descendants(matching: .any)["extractionReceipt"].firstMatch
+        let skipped = app.descendants(matching: .any)["extractionSkipped"].firstMatch
+        for attempt in 1...2 {
+            let extract = extractionAction(in: app)
+            extract.tap()
+            let local = app.buttons["ArchiveDesk on this device"].firstMatch
+            XCTAssertTrue(local.waitForExistence(timeout: 5))
+            local.tap()
+            if attempt == 2 {
+                let skip = app.buttons["conflictSkip"].firstMatch
+                XCTAssertTrue(skip.waitForExistence(timeout: 10))
+                skip.tap()
+            }
+            let result = attempt == 1 ? success : skipped
+            if !result.waitForExistence(timeout: 3) { app.swipeUp() }
+            XCTAssertTrue(result.waitForExistence(timeout: 8))
+        }
+        XCTAssertFalse(success.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        capture(app, name: "Skipped single file")
+    }
+
+    @MainActor
+    func testPreviewRestoredAfterBackground() async throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo-archive", "--fixture-deflate", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let note = app.descendants(matching: .any)["entry.Notes.md"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 15))
+        note.tap()
+        let preview = app.descendants(matching: .any)["textPreview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        // Home can leave the foreground scene visible on a multi-display simulator.
+        // Switch to a real foreground app and require a confirmed background state.
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
+        let deadline = ContinuousClock.now + .seconds(12)
+        while app.state == .runningForeground && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        let state = app.state
+        XCTAssertTrue(state == .runningBackground || state == .runningBackgroundSuspended,
+                      "Expected the archive scene to background, got \(state.rawValue)")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "ArchiveDesk native codec verification.")).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Preview unavailable"].firstMatch.exists)
+        capture(app, name: "Foreground restored text preview")
+    }
+
+    @MainActor
     func testDeflatePreviewAndExtraction() throws {
         try verifyCodecFixture("--fixture-deflate")
         try verifyCodecFixture("--fixture-cp437")
@@ -538,7 +611,7 @@ final class ArchiveDeskDuoUITests: XCTestCase {
     @MainActor
     private func verifyCodecFixture(_ fixture: String) throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--demo-archive", fixture, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--demo-archive", fixture, "-randomExtractionFolder", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let path = fixture == "--fixture-cp437" ? "éotes.md" : "Notes.md"
         let note = app.descendants(matching: .any)["entry." + path].firstMatch
@@ -629,7 +702,7 @@ final class ArchiveDeskDuoUITests: XCTestCase {
     @MainActor
     func testSelectedStoredFileCanBeExtracted() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--demo-archive", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--demo-archive", "-randomExtractionFolder", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let folder = app.descendants(matching: .any)["folder.Documents"].firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 15))

@@ -100,6 +100,7 @@ private final class RARReader {
 struct RARArchive: Sendable {
     let url: URL
     let entries: [ArchiveEntry]
+    let selectionIndex: ArchiveSelectionIndex
     let headersEncrypted: Bool
     let formatName: String
     var isUDF: Bool = false
@@ -116,7 +117,8 @@ struct RARArchive: Sendable {
         }
         let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         _ = try ArchiveSafety.validate(entries: entries, archiveBytes: UInt64(max(0, bytes)))
-        return Self(url: url, entries: entries, headersEncrypted: reader.headersEncrypted, formatName: reader.formatName, isUDF: udf)
+        return Self(url: url, entries: entries, selectionIndex: try ArchiveSelectionIndex(entries, headersEncrypted: reader.headersEncrypted),
+                    headersEncrypted: reader.headersEncrypted, formatName: reader.formatName, isUDF: udf)
     }
     func requiresPassword(_ entry: ArchiveEntry) -> Bool { headersEncrypted || entry.isEncrypted }
     func previewText(_ entry: ArchiveEntry, password: String? = nil) throws -> String? {
@@ -146,15 +148,13 @@ struct RARArchive: Sendable {
         let stage = direct?.directory ?? outputRoot.appendingPathComponent(".ArchiveDesk-\(UUID())", isDirectory: true)
         if direct == nil { try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false) }
         do {
-            // Reuse one task-local handle; reopening the whole image per file
-            // would repeatedly index hundreds of UDF entries on USB storage.
-            let imageReader = isUDF ? try RARReader(url: url, password: nil, udf: true) : nil
+            // One handle per extraction, including solid archives. The bridge
+            // supplies fresh output and password callbacks for each entry.
+            // On error or cancellation the whole reader is discarded.
+            let reader = try RARReader(url: url, password: password, udf: isUDF)
             for entry in selected {
                 try Task.checkCancellation()
-                if let direct {
-                    if !direct.shouldWrite(entry) { meter.advance(Int(clamping: entry.uncompressedSize)); continue }
-                    try direct.prepare(entry)
-                }
+                try direct?.prepare(entry)
                 let file = stage.appendingPathComponent(try ArchiveSafety.outputPath(entry.path))
                 if entry.isDirectory {
                     try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
@@ -162,7 +162,6 @@ struct RARArchive: Sendable {
                     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     let target = try StorageBudget.createFile(at: file)
                     defer { try? target.close() }
-                    let reader = try imageReader ?? RARReader(url: url, password: password)
                     try reader.stream(entry, password: password) {
                         try target.write(contentsOf: $0); meter.advance($0.count)
                     }

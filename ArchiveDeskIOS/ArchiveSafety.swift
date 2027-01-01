@@ -22,8 +22,9 @@ enum ArchiveSafety {
             guard normalized.insert(key).inserted else { throw ArchiveFailure.unsafePath(entry.path) }
             if !entry.isDirectory { files.insert(key) }
             var rawPrefix = ""
-            for component in entry.path.split(separator: "/") {
-                rawPrefix = rawPrefix.isEmpty ? String(component) : rawPrefix + "/" + component
+            for component in entry.path.unicodeScalars.split(separator: "/") {
+                if !rawPrefix.isEmpty { rawPrefix.append("/") }
+                rawPrefix.unicodeScalars.append(contentsOf: component)
                 let normalizedPrefix = rawPrefix.precomposedStringWithCanonicalMapping.lowercased()
                 if let existing = components[normalizedPrefix], existing.utf8.elementsEqual(rawPrefix.utf8) == false {
                     throw ArchiveFailure.unsafePath(entry.path)
@@ -48,13 +49,18 @@ enum ArchiveSafety {
     }
 
     static func safeRelativePath(_ path: String) throws -> String {
-        guard !path.isEmpty, path.utf8.count < maximumPathBytes, !path.hasPrefix("/"), !path.contains("\\"), !path.contains(":"), !path.contains("\0") else {
+        let scalars = path.unicodeScalars
+        guard !path.isEmpty, path.utf8.count < maximumPathBytes, scalars.first != "/",
+              !scalars.contains("\\"), !scalars.contains(":"), !scalars.contains("\0") else {
             throw ArchiveFailure.unsafePath(path)
         }
-        let pieces = path.split(separator: "/", omittingEmptySubsequences: false)
+        let pieces = scalars.split(separator: "/", omittingEmptySubsequences: false)
         guard pieces.count <= maximumComponents,
               pieces.dropLast().allSatisfy({ !$0.isEmpty }),
-              pieces.allSatisfy({ $0 != "." && $0 != ".." && $0.utf8.count <= 255 }) else {
+              pieces.allSatisfy({ piece in
+                  let name = String(piece)
+                  return name != "." && name != ".." && name.utf8.count <= 255
+              }) else {
             throw ArchiveFailure.unsafePath(path)
         }
         return path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

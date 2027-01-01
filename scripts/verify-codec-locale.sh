@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h:h}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-27.1-beta.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 mkdir -p work/bin
 task_sdk=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target arm64-apple-macosx26.0 -isysroot "$task_sdk" -O2 \

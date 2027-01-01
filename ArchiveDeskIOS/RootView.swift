@@ -402,8 +402,8 @@ struct RootView: View {
                 .accessibilityIdentifier("extractSelectedItems")
                 Button("Clear selection") { model.extractionSelection = [] }.disabled(model.isBusy)
             }
-            if let location = model.extractionLocation, model.exportedEntryPath == nil {
-                Text(String(localized: "Extraction complete") + ": " + location).font(.caption)
+            if let receipt = model.extractionReceipt, receipt.entryPath == nil {
+                Text(verbatim: receipt.summary + (receipt.folder.map { " · " + $0 } ?? "")).font(.caption)
                     .accessibilityIdentifier("folderExtractionReceipt")
             }
         } footer: {
@@ -718,16 +718,21 @@ struct EntryDetailView: View {
             if entry.hasCRC { AdaptiveValueRow("CRC-32", value: String(format: "%08X", entry.crc32)) }
             else { Text("Format integrity checks run during extraction.").foregroundStyle(.secondary) }
         }
-        if let location = model.extractionLocation, model.exportedEntryPath == entry.path {
+        if let receipt = model.extractionReceipt, receipt.entryPath == entry.path {
             Section("Export") {
-                Label {
-                    Text("Extraction complete").font(.headline)
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                if let location = receipt.folder {
+                    Label {
+                        Text(verbatim: receipt.summary).font(.headline)
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    .accessibilityIdentifier("extractionReceipt")
+                    AdaptiveValueRow("Saved folder", value: location).textSelection(.enabled)
+                    Text("Open the destination in Files to view the extracted file.").foregroundStyle(.secondary)
+                } else {
+                    Label(receipt.summary, systemImage: "arrow.right.to.line.circle")
+                        .accessibilityIdentifier("extractionSkipped")
                 }
-                .accessibilityIdentifier("extractionReceipt")
-                AdaptiveValueRow("Saved folder", value: location).textSelection(.enabled)
-                Text("Open the destination in Files to view the extracted file.").foregroundStyle(.secondary)
             }
         }
         if !entry.isExtractable {
@@ -875,6 +880,14 @@ struct EntryPreview: View {
                     }
                 }
             }.padding()
+        } else if model.previewNeedsReload {
+            Button(action: unlock) {
+                Label("Reload preview", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.isBusy)
+            .accessibilityIdentifier("reloadPreview")
+            .padding()
         } else if model.hasTextPreviewBytes {
             VStack(spacing: 10) {
                 Menu {
@@ -900,7 +913,11 @@ struct EntryPreview: View {
                 }
             }
         } else {
-            ContentUnavailableView("Preview unavailable", systemImage: "doc", description: Text("Preview supports bounded text, images, audio and video using open-source decoders. Extract unsupported files to view them elsewhere."))
+            if ArchivePreviewKind.forPath(entry.path) == .text, entry.uncompressedSize > 256 * 1024 {
+                ContentUnavailableView("Preview unavailable", systemImage: "doc.text", description: Text("Text preview is limited to 256 KiB. Extract the file to read it in full."))
+            } else {
+                ContentUnavailableView("Preview unavailable", systemImage: "doc", description: Text("Preview supports bounded text, images, audio and video using open-source decoders. Extract unsupported files to view them elsewhere."))
+            }
         }
     }
     private func time(_ seconds: Double) -> String {
@@ -917,8 +934,13 @@ struct TaskView: View {
                 Section("Status") { Text(model.status) }
             }
             PerformanceSection(model: model)
-            if let location = model.extractionLocation {
-                Section("Export") { LabeledContent("Saved folder", value: location).textSelection(.enabled) }
+            if let location = model.taskSavedFolder {
+                Section("Export") {
+                    AdaptiveValueRow("Saved folder", value: location).textSelection(.enabled)
+                        .accessibilityLabel(Text("Saved folder"))
+                        .accessibilityValue(Text(verbatim: location))
+                        .accessibilityIdentifier("taskSavedFolder")
+                }
             }
         }
         .scrollContentBackground(.hidden)

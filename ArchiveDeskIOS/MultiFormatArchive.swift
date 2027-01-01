@@ -171,6 +171,7 @@ final class NativeArchiveReader {
 struct MultiFormatArchive: Sendable {
     let url: URL
     let entries: [ArchiveEntry]
+    let selectionIndex: ArchiveSelectionIndex
     let formatName: String
     var udfBackend: RARArchive? = nil
     static func open(url: URL) throws -> Self {
@@ -181,7 +182,7 @@ struct MultiFormatArchive: Sendable {
             let recognition = try image.read(upToCount: 16 * 2048) ?? Data()
             if hasUDFRecognition(recognition) {
                 let backend = try RARArchive.open(url: url, udf: true)
-                return Self(url: url, entries: backend.entries, formatName: "UDF", udfBackend: backend)
+                return Self(url: url, entries: backend.entries, selectionIndex: backend.selectionIndex, formatName: "UDF", udfBackend: backend)
             }
         }
         let reader = try NativeArchiveReader(url: url)
@@ -208,7 +209,7 @@ struct MultiFormatArchive: Sendable {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         _ = try ArchiveSafety.validate(entries: entries, archiveBytes: handle.seekToEnd())
-        return Self(url: url, entries: entries, formatName: reader.formatName)
+        return Self(url: url, entries: entries, selectionIndex: try ArchiveSelectionIndex(entries), formatName: reader.formatName)
     }
     static func hasUDFRecognition(_ descriptors: Data) -> Bool {
         for offset in stride(from: 0, to: descriptors.count, by: 2048) where offset + 6 <= descriptors.count {
@@ -272,27 +273,15 @@ struct MultiFormatArchive: Sendable {
                             guard archive_entry_symlink(raw) == nil, archive_entry_hardlink(raw) == nil else {
                                 throw ArchiveFailure.unsafePath(dirPath)
                             }
-                            if let direct {
-                                if direct.shouldWrite(dirEntry) {
-                                    try direct.prepare(dirEntry)
-                                    let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(dirEntry.path))
-                                    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-                                }
-                            } else {
-                                let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(dirEntry.path))
-                                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-                            }
+                            try direct?.prepare(dirEntry)
+                            let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(dirEntry.path))
+                            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
                         }
                         try reader.check(archive_read_data_skip(reader.pointer))
                         continue
                     }
                     guard let expected = remainingFiles.removeValue(forKey: rawPath) else {
                         try reader.check(archive_read_data_skip(reader.pointer))
-                        continue
-                    }
-                    if let direct, !direct.shouldWrite(expected) {
-                        try reader.check(archive_read_data_skip(reader.pointer))
-                        meter.advance(Int(clamping: expected.uncompressedSize))
                         continue
                     }
                     guard archivedesk_entry_is_regular(raw) != 0,
@@ -327,10 +316,7 @@ struct MultiFormatArchive: Sendable {
             }
             for entry in pendingDirs.values.sorted(by: { $0.path < $1.path }) {
                 try Task.checkCancellation()
-                if let direct {
-                    if !direct.shouldWrite(entry) { continue }
-                    try direct.prepare(entry)
-                }
+                try direct?.prepare(entry)
                 let output = staging.appendingPathComponent(try ArchiveSafety.outputPath(entry.path))
                 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
             }

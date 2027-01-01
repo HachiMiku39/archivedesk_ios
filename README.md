@@ -2,9 +2,9 @@
 
 ArchiveDesk 是面向 iPhone、iPad 和 iPhone Duo 自适应界面的压缩包浏览与安全解压工具。采用 SwiftUI 和进程内原生解码引擎，不依赖桌面版 7-Zip 命令行程序。
 
-当前测试版为 **0.3.5 Beta 2（build 14）**。多文件解压改用顺序读取，改进音视频跳转、密码重试和覆盖确认，并避免创建压缩包时重复添加扩展名。[本版发布说明](docs/RELEASE-0.3.5-beta.2.md)
+当前测试版为 **0.3.5 Beta 3（build 15）**。修正跳过文件时的提示、进度和任务保存位置。普通文本可在返回前台后恢复预览，ZIP 与 TAR 创建时保留可读取的修改时间和普通权限。[本版发布说明](docs/RELEASE-0.3.5-beta.3.md)
 
-最低系统为 **iOS / iPadOS 26.0**。本版使用 Xcode 27.2 正式版与 iOS 27.2 SDK 构建。安装真机 IPA 前需要自行重签。
+最低系统为 **iOS / iPadOS 26.0**。本版使用 Xcode 27.3 正式版与 iOS 27.3 SDK 构建。安装真机 IPA 前需要自行重签。
 
 本版继承 UDF / 混合 ISO、准备阶段进度、固定性能面板、存储检查、整目录及跨目录多选解压，以及 UTF-8 初始化修复。0.3.2 已在 iPad M4 真机验证本地 ZIP/TAR、大 ISO/ZIP SHA-256 往返及 exFAT USB 读写；本轮没有复测 USB/ISO，历史验证与遗留问题见 [真机测试记录](docs/PHYSICAL-QA-0.3.2.md)。
 
@@ -14,13 +14,13 @@ ArchiveDesk 是面向 iPhone、iPad 和 iPhone Duo 自适应界面的压缩包�
 
 ## 下载与安装
 
-下载 **build 14** 的未签名 arm64 真机 IPA。安装前使用自己的有效 Apple 证书与描述文件重签，或在 Xcode 选择自己的 Team 和 Bundle Identifier 后运行到设备。[下载 IPA](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.2/ArchiveDesk-0.3.5-unsigned.ipa) · [全部附件与 SHA-256 校验清单](https://github.com/HachiMiku39/archivedesk_ios/releases/tag/v0.3.5-beta.2)
+下载 **build 15** 的未签名 arm64 真机 IPA。安装前使用自己的有效 Apple 证书与描述文件重签，或在 Xcode 选择自己的 Team 和 Bundle Identifier 后运行到设备。[下载 IPA](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.3/ArchiveDesk-0.3.5-unsigned.ipa) · [全部附件与 SHA-256 校验清单](https://github.com/HachiMiku39/archivedesk_ios/releases/tag/v0.3.5-beta.3)
 
 同一发布页提供对应源码 `ArchiveDesk-0.3.5-source.tar.gz`、静态重链接材料 `ArchiveDesk-0.3.5-relink-kit.tar.gz` 和 `ArchiveDesk-0.3.5-SHA256SUMS.txt`。请从同一个发布标签下载这些文件。
 
 ## 本版验证
 
-本版通过 188 项主机核心检查、50 项编码检查、20 项打包与 RAR 检查，以及多格式解压和重链接验证。
+主机端通过 216 项核心检查、50 项编码检查、23 项打包与 RAR 检查、36 项多格式检查和 10 项索引及批量解压检查。模拟器和发布包验证见[本版记录](docs/RELEASE-0.3.5-beta.3.md)。
 
 真机 IPA 面向 arm64 iPhone 和 iPad。本次未复测真机或外置盘。历史验证见 [0.3.2 真机记录](docs/PHYSICAL-QA-0.3.2.md)。
 
@@ -32,8 +32,8 @@ ArchiveDesk 是面向 iPhone、iPad 和 iPhone Duo 自适应界面的压缩包�
 - 提供纯开源图片、音视频解码预览，播放／暂停／跳转；只暂存选中的条目，媒体上限 512 MiB、图片 32 MiB，输出像素最长边 1280。不是无限制媒体播放器。
 - 音乐内嵌标签、专辑封面及音频参数只读查看；不存在封面时不联网查找，也不修改源文件。
 - 解压单个文件，保留相对目录结构；提供显式“解压全部内容”“解压整个文件夹”，以及跨目录多选文件/文件夹。选中文件夹包含子目录，父子重叠选择不重复写出。
-- 默认直接解压；同名普通文件由用户决定逐个覆盖、全部覆盖、不覆盖或取消。随机命名新目录与目标盘暂存仅在设置中开启；被覆盖的原文件保留为旁置备份。
-- 反复从“文件”添加不同来源的文件/文件夹，组合为 ZIP（Deflate）或未压缩 TAR；保留空目录，同名来源自动编号，不修改原文件。
+- 默认直接解压；同名普通文件由用户决定逐个覆盖、全部覆盖、不覆盖或取消。随机命名新目录与目标盘暂存仅在设置中开启；被覆盖的原文件保留为旁置备份。跳过的条目单独计数，不计入写出字节和速度。
+- 反复从“文件”添加不同来源的文件/文件夹，组合为 ZIP（Deflate）或未压缩 TAR；保留空目录、来源提供的修改时间和普通权限，移除特殊权限位。同名来源自动编号，不修改原文件。
 - RAR4/RAR5 密码解压；已验证普通加密、加密文件名、solid、solid 加密文件名的 8 种上游样本。打开加密目录、预览和解压分别输入密码，不保存密码。
 - ZIP 文件名优先遵守 UTF-8 标记和 CRC 有效的 Unicode 扩展；未标记的旧 ZIP 尝试识别区域编码，无法可靠识别时回退 CP437。提供独立文件名编码菜单，重新索引后用于浏览、预览与解压；不修改原 ZIP。
 - iPhone / iPad 的紧凑和宽屏布局；Duo 折叠布局、内外屏切换和旋转时保留选中项及预览状态。
@@ -97,13 +97,13 @@ I/O 保持 256 KiB 分块，加入分块 autorelease pool；批量打包和来�
 - 受控 C 编解码器分配单次上限 128 MiB、每线程在用上限 256 MiB；RAR5 字典限制 128 MiB。这不覆盖 C++ new 或整个应用的总内存。
 - 打包来源先复制为私有快照，会额外占用本机空间；最多 100,000 条目、256 GiB 声明内容、32 MiB 路径文字。不是实测容量或性能承诺。
 - 任务支持取消，但 solid 压缩包的内部跳过可能延迟响应。
-- 目前为前台任务；切换后台会取消工作，不支持持久化队列或跨启动断点续传。
+- 压缩和解压在进入后台时取消。返回文件页时可以重新预览媒体，受保护的条目需要再次输入密码。普通文本从当前归档重新读取，保留已选正文编码。
 
 ## 构建
 
 用具备对应 SDK 的 Xcode 打开 `ArchiveDeskIOS.xcodeproj`，选择 `ArchiveDeskIOS` scheme。Duo 调试使用 `ArchiveDeskIOS-DuoDebug`。
 
-本版完整对应源码包含工程、依赖和构建脚本，并与同一发布页的重链接材料配套。[下载源码包](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.2/ArchiveDesk-0.3.5-source.tar.gz)
+本版完整对应源码包含工程、依赖和构建脚本，并与同一发布页的重链接材料配套。[下载源码包](https://github.com/HachiMiku39/archivedesk_ios/releases/download/v0.3.5-beta.3/ArchiveDesk-0.3.5-source.tar.gz)
 
 仓库附带 XCFramework 和校验过的上游源码压缩包。编译应用不需要安装桌面 7-Zip。未签名 Release 示例：
 
@@ -125,6 +125,8 @@ zsh scripts/package-unsigned-ipa.sh \
 
 ```sh
 zsh scripts/verify-core.sh
+zsh scripts/verify-encoding.sh
+zsh scripts/verify-selection.sh
 zsh scripts/verify-codec-locale.sh
 SEVENZIP=/absolute/path/to/7zz zsh scripts/make-format-fixtures.sh
 python3 scripts/make-adversarial-fixtures.py
@@ -152,8 +154,8 @@ RAR 后端包含 LGPL-2.1-or-later 与 unRAR 附加限制；Release 同时提供
 
 ## English summary
 
-ArchiveDesk 0.3.5 Beta 2 (build 14) browses and extracts archives and creates multi-source ZIP or TAR files on iOS and iPadOS 26 or later. It supports password-protected RAR4/RAR5 extraction, FFmpeg/dav1d media previews, music tags and album art, CPU/RAM usage and transfer progress.
+ArchiveDesk 0.3.5 Beta 3 (build 15) browses and extracts archives and creates multi-source ZIP or TAR files on iOS and iPadOS 26 or later. It supports password-protected RAR4/RAR5 extraction, FFmpeg/dav1d media previews, music tags and album art, CPU/RAM usage and transfer progress.
 
 The home screen offers Open and Create actions. During an operation, Current Task opens its details. Progress, speed and Cancel remain accessible at larger text sizes. The archive browser and creation form also adapt to light and dark appearances.
 
-The core suite passed 188 checks. The unsigned arm64 device IPA requires re-signing. Download its matching source, relink kit and checksums from the same release.
+Beta 3 corrects skipped-file reporting and saved paths, restores text previews after a background transition, and preserves modification times and ordinary permission bits when creating ZIP and TAR archives. The core suite passed 216 checks. The unsigned arm64 device IPA requires re-signing. Download its matching source, relink kit and checksums from the same release.

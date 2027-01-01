@@ -29,7 +29,8 @@ final class ExtractionConflictPrompt: Identifiable, @unchecked Sendable {
 enum ExtractionPublication {
   static func checkDirectory(_ url: URL) throws {
     var path = ""
-    for part in url.path.split(separator: "/") {
+    for component in url.path.unicodeScalars.split(separator: "/") {
+      let part = String(component)
       guard part != ".", part != ".." else { throw DestinationFailure.invalidDirectory }
       path += "/" + part
       if path == "/var" || path == "/tmp" { path = "/private" + path }
@@ -68,10 +69,10 @@ enum ExtractionPublication {
     }
     return saved
   }
-  /// Merge only decoded, verified output. All conflict decisions precede writes.
-  /// Originals are moved beside their replacement, never deleted or recopied.
-  static func merge(_ source: URL, into destination: URL,
-                    conflict: (String) throws -> ExtractionConflictChoice) throws {
+  /// Reuse exactly the identities approved before decoding. Never prompt a
+  /// second time or silently replace a file that appeared while staging.
+  static func merge(_ source: URL, using approvals: DirectExtractionOutput) throws {
+    let destination = approvals.directory
     try checkDirectory(source); try checkDirectory(destination)
     let fm = FileManager.default
     guard let walk = fm.enumerator(at: source, includingPropertiesForKeys: nil) else { throw DestinationFailure.invalidDirectory }
@@ -79,7 +80,6 @@ enum ExtractionPublication {
     for case let file as URL in walk { try Task.checkCancellation(); files.append(file) }
     files.sort { $0.path < $1.path }
     var plan: [(file: URL, target: URL, old: stat?)] = []
-    var replaceAll = false
     let sourcePath = source.resolvingSymlinksInPath().standardizedFileURL.path
     for file in files {
       try Task.checkCancellation()
@@ -95,21 +95,15 @@ enum ExtractionPublication {
         parent.deleteLastPathComponent()
       }
       let old = try inspect(target)
+      let approved = approvals.replacements[relative]
       if let old {
         guard (old.st_mode & S_IFMT) == (incoming.st_mode & S_IFMT),
               (old.st_mode & S_IFMT) == S_IFDIR || old.st_nlink == 1 else { throw ArchiveFailure.unsafePath(relative) }
-        if (incoming.st_mode & S_IFMT) == S_IFREG {
-          let answer = replaceAll ? ExtractionConflictChoice.replace : try conflict(relative)
-          try Task.checkCancellation()
-          switch answer {
-          case .skip: continue
-          case .cancel: throw CancellationError()
-          case .replaceAll: replaceAll = true
-          case .replace: break
-          }
-        }
       }
-      plan.append((file, target, old))
+      if (incoming.st_mode & S_IFMT) == S_IFREG {
+        guard (old == nil) == (approved == nil) else { throw DestinationFailure.changed }
+      }
+      plan.append((file, target, (incoming.st_mode & S_IFMT) == S_IFDIR ? old : approved))
     }
     try Task.checkCancellation()
     for item in plan {
@@ -131,12 +125,13 @@ enum ExtractionPublication {
   }
 }
 
-/// Direct output owns no staging folder. It never deletes the chosen root on
-/// failure. Resolve every existing-file decision before starting the decoder.
+/// Shared destination plan for direct and staged writes. A skipped file never
+/// reaches the decoder's output set, space estimate or transfer meter.
 final class DirectExtractionOutput {
   let directory: URL
-  private var skipped = Set<String>()
-  private var replacements: [String: stat] = [:]
+  private(set) var skipped = Set<String>()
+  private(set) var existingDirectories = 0
+  fileprivate private(set) var replacements: [String: stat] = [:]
   init(entries: [ArchiveEntry], directory: URL,
        conflict: (String) throws -> ExtractionConflictChoice) throws {
     self.directory = directory
@@ -150,7 +145,8 @@ final class DirectExtractionOutput {
       if let old = try ExtractionPublication.inspect(target) {
         guard (old.st_mode & S_IFMT) == (entry.isDirectory ? S_IFDIR : S_IFREG),
               entry.isDirectory || old.st_nlink == 1 else { throw ArchiveFailure.unsafePath(entry.path) }
-        if !entry.isDirectory {
+        if entry.isDirectory { existingDirectories += 1 }
+        else {
           let choice = replaceAll ? ExtractionConflictChoice.replace : try conflict(entry.path)
           try Task.checkCancellation()
           switch choice {
@@ -171,9 +167,9 @@ final class DirectExtractionOutput {
     }
     throw DestinationFailure.invalidDirectory
   }
-  func shouldWrite(_ entry: ArchiveEntry) -> Bool { !skipped.contains(entry.path) }
   func prepare(_ entry: ArchiveEntry) throws {
     try Task.checkCancellation()
+    guard !skipped.contains(entry.path) else { throw DestinationFailure.changed }
     let target = directory.appendingPathComponent(try ArchiveSafety.outputPath(entry.path))
     try checkParent(target)
     if let old = replacements[entry.path] {
@@ -240,6 +236,9 @@ enum DestinationFailure: LocalizedError {
 struct ExtractionResult: Sendable {
   let directory: URL
   let destination: DestinationKind
+  let savedCount: Int
+  let skippedCount: Int
+  var allSkipped: Bool { skippedCount > 0 && savedCount == 0 }
 }
 
 extension CoordinatedFileAccess {
@@ -269,10 +268,9 @@ extension CoordinatedFileAccess {
       result = Result {
         try Task.checkCancellation()
         let kind = try DestinationPolicy.validate(folder)
-        let directory = try archive.extractForUser(
-          paths: paths, outputRoot: folder, createOutputRoot: false, password: password, progress: progress,
-          mergeExisting: mergeExisting, useStaging: useStaging, conflict: conflict)
-        return ExtractionResult(directory: directory, destination: kind)
+        return try archive.extractForUser(
+          paths: paths, outputRoot: folder, createOutputRoot: false, destinationKind: kind, password: password,
+          progress: progress, mergeExisting: mergeExisting, useStaging: useStaging, conflict: conflict)
       }
     }
     if let coordinationError { throw coordinationError }

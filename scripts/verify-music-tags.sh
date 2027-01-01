@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h:h}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 mkdir -p work/bin work/ModuleCache
 task_media="$PWD/Vendor/ArchiveMedia.xcframework/macos-arm64"
 xcrun clang -Wall -Wextra -Werror Tests/MusicTagVerification.c -I Vendor/MediaSupport \

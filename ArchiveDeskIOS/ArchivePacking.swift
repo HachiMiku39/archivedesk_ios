@@ -12,6 +12,9 @@ struct PackingItem: Sendable {
     let path: String
     let size: UInt64
     let isDirectory: Bool
+    // Capture from the coordinated source, never from our private 0600 copy.
+    let mode: mode_t
+    let modified: timespec
     var entry: ArchiveEntry {
         ArchiveEntry(id: 0, path: path, compressedSize: 0, uncompressedSize: size,
                      crc32: 0, compressionMethod: 0, localHeaderOffset: 0)
@@ -27,10 +30,67 @@ struct PackingSource: Identifiable, Sendable {
 }
 
 enum PackingInput {
+    /// The name index and suffix cursors live for one selection batch, including
+    /// names from earlier selections. Preserve original spelling in the archive.
+    struct Names {
+        private var keys = Set<String>()
+        private var nextSuffix: [String: Int] = [:]
+
+        init<S: Sequence>(_ names: S) throws where S.Element == String {
+            for name in names {
+                try Task.checkCancellation()
+                guard !name.contains("/"), keys.insert(try ArchiveSafety.safeRelativePath(name)).inserted else {
+                    throw ArchiveFailure.unsafePath(name)
+                }
+            }
+        }
+
+        mutating func reserve(_ proposed: String) throws -> String {
+            guard !proposed.contains("/") else { throw ArchiveFailure.unsafePath(proposed) }
+            let key = try ArchiveSafety.safeRelativePath(proposed)
+            if keys.insert(key).inserted { return proposed }
+            let ext = (proposed as NSString).pathExtension
+            let stem = ext.isEmpty ? proposed : (proposed as NSString).deletingPathExtension
+            var number = nextSuffix[key] ?? 2
+            while number <= ArchiveSafety.maximumEntries + 1 {
+                try Task.checkCancellation()
+                let candidate = stem + " (\(number))" + (ext.isEmpty ? "" : "." + ext)
+                number += 1
+                if keys.insert(try ArchiveSafety.safeRelativePath(candidate)).inserted {
+                    nextSuffix[key] = number
+                    return candidate
+                }
+            }
+            throw ArchiveFailure.resourceLimit("100,000 duplicate source names")
+        }
+    }
+
+    /// Account for the whole batch before copying a new payload. No need to
+    /// repeatedly rebuild a combined validation array for each selected root.
+    struct Budget {
+        private(set) var count = 0
+        private(set) var pathBytes = 0
+        private(set) var bytes: UInt64 = 0
+
+        mutating func include(path: String, size: UInt64) throws {
+            try Task.checkCancellation()
+            guard count < ArchiveSafety.maximumEntries else { throw ArchiveFailure.resourceLimit("100,000 source entries") }
+            guard path.utf8.count <= 32 * 1024 * 1024 - pathBytes else { throw ArchiveFailure.resourceLimit("32 MiB source path metadata") }
+            guard size <= ArchiveSafety.maximumExpandedBytes - bytes else { throw ArchiveFailure.resourceLimit("256 GiB source bytes") }
+            count += 1
+            pathBytes += path.utf8.count
+            bytes += size
+        }
+
+        mutating func include(_ source: PackingSource) throws {
+            for item in source.items { try include(path: item.path, size: item.size) }
+        }
+    }
+
     /// One immutable private tree per picked root. The provider grant is never
     /// retained after copying; adding sources from another provider is independent.
     static func snapshot(_ url: URL, name: String, coordinated: Bool = true, temporaryRoot: URL = FileManager.default.temporaryDirectory,
-                         progress: @escaping ArchiveProgress = { _, _ in }) throws -> PackingSource {
+                         prior: Budget = Budget(), progress: @escaping ArchiveProgress = { _, _ in }) throws -> PackingSource {
         _ = try ArchiveSafety.safeRelativePath(name)
         guard !name.contains("/") else { throw ArchiveFailure.unsafePath(name) }
         let id = UUID()
@@ -42,7 +102,7 @@ enum PackingInput {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var result: Result<[PackingItem], Error>?
         var coordinationError: NSError?
-        let copy: (URL) -> Void = { readable in result = Result { try copyTree(readable, name: name, into: directory, progress: progress) } }
+        let copy: (URL) -> Void = { readable in result = Result { try copyTree(readable, name: name, into: directory, prior: prior, progress: progress) } }
         if coordinated {
             NSFileCoordinator().coordinate(readingItemAt: url, options: [.withoutChanges], error: &coordinationError, byAccessor: copy)
         } else { copy(url) } // Host tests only; the app always coordinates picked URLs.
@@ -54,36 +114,16 @@ enum PackingInput {
         return PackingSource(id: id, name: name, snapshotDirectory: directory, items: items)
     }
 
-    static func uniqueName(_ proposed: String, used: Set<String>) throws -> String {
-        _ = try ArchiveSafety.safeRelativePath(proposed)
-        guard !proposed.contains("/") else { throw ArchiveFailure.unsafePath(proposed) }
-        let key: (String) -> String = { $0.precomposedStringWithCanonicalMapping.lowercased() }
-        let keys = Set(used.map(key))
-        if !keys.contains(key(proposed)) { return proposed }
-        let ext = (proposed as NSString).pathExtension
-        let stem = ext.isEmpty ? proposed : (proposed as NSString).deletingPathExtension
-        for number in 2...100_001 {
-            let candidate = stem + " (\(number))" + (ext.isEmpty ? "" : "." + ext)
-            _ = try ArchiveSafety.safeRelativePath(candidate)
-            if !keys.contains(key(candidate)) { return candidate }
-        }
-        throw ArchiveFailure.resourceLimit("100,000 duplicate source names")
-    }
-
-    private static func copyTree(_ root: URL, name: String, into directory: URL, progress: @escaping ArchiveProgress) throws -> [PackingItem] {
+    private static func copyTree(_ root: URL, name: String, into directory: URL, prior: Budget, progress: @escaping ArchiveProgress) throws -> [PackingItem] {
         let fm = FileManager.default
         let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL.pathComponents
         var pending: [(URL, String)] = [(root, name)]
         var items: [PackingItem] = []
-        var total: UInt64 = 0
-        var pathBytes = 0
+        var budget = prior
         let meter = ExtractionProgress(total: 0, callback: progress)
         while let (inputURL, path) = pending.popLast() {
             try Task.checkCancellation()
             _ = try ArchiveSafety.safeRelativePath(path)
-            guard items.count < ArchiveSafety.maximumEntries else { throw ArchiveFailure.resourceLimit("100,000 source entries") }
-            pathBytes += path.utf8.count
-            guard pathBytes <= 32 * 1024 * 1024 else { throw ArchiveFailure.resourceLimit("32 MiB source path metadata") }
             let values = try inputURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
             guard values.isSymbolicLink != true,
                   inputURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents.starts(with: canonicalRoot) else {
@@ -91,10 +131,14 @@ enum PackingInput {
             }
             let output = directory.appendingPathComponent(path)
             if values.isDirectory == true {
+                var info = stat()
+                guard lstat(inputURL.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { throw ArchiveFailure.unsafePath(path) }
+                try budget.include(path: path + "/", size: 0)
                 try fm.createDirectory(at: output, withIntermediateDirectories: false)
-                items.append(PackingItem(url: output, path: path + "/", size: 0, isDirectory: true))
+                items.append(PackingItem(url: output, path: path + "/", size: 0, isDirectory: true,
+                                         mode: info.st_mode & 0o777, modified: info.st_mtimespec))
                 let children = try fm.contentsOfDirectory(at: inputURL, includingPropertiesForKeys: nil).sorted { $0.lastPathComponent < $1.lastPathComponent }
-                guard children.count <= ArchiveSafety.maximumEntries - items.count - pending.count else { throw ArchiveFailure.resourceLimit("100,000 source entries") }
+                guard children.count <= ArchiveSafety.maximumEntries - budget.count - pending.count else { throw ArchiveFailure.resourceLimit("100,000 source entries") }
                 for child in children.reversed() { pending.append((child, path + "/" + child.lastPathComponent)) }
             } else {
                 guard values.isRegularFile == true else { throw ArchiveFailure.unsafePath(path) }
@@ -105,8 +149,7 @@ enum PackingInput {
                 var info = stat()
                 guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= 0 else { throw ArchiveFailure.unsafePath(path) }
                 let size = UInt64(info.st_size)
-                guard size <= ArchiveSafety.maximumExpandedBytes - total else { throw ArchiveFailure.resourceLimit("256 GiB source bytes") }
-                total += size
+                try budget.include(path: path, size: size)
                 try StorageBudget.require(size + 16 * 1024 * 1024, at: directory)
                 let target = try StorageBudget.createFile(at: output)
                 defer { try? target.close() }
@@ -122,7 +165,8 @@ enum PackingInput {
                 }
                 guard written == size else { throw ArchiveFailure.malformed("The source file changed while being copied.") }
                 try target.synchronize()
-                items.append(PackingItem(url: output, path: path, size: size, isDirectory: false))
+                items.append(PackingItem(url: output, path: path, size: size, isDirectory: false,
+                                         mode: info.st_mode & 0o777, modified: info.st_mtimespec))
             }
         }
         _ = try ArchiveSafety.validate(entries: items.lazy.map(\.entry), archiveBytes: 0)
@@ -187,7 +231,8 @@ enum ArchivePacker {
             defer { archive_entry_free(entry) }
             item.path.withCString { archive_entry_set_pathname_utf8(entry, $0) }
             archive_entry_set_filetype(entry, item.isDirectory ? UInt32(S_IFDIR) : UInt32(S_IFREG))
-            archive_entry_set_perm(entry, item.isDirectory ? 0o755 : 0o644)
+            archive_entry_set_perm(entry, item.mode & 0o777)
+            archive_entry_set_mtime(entry, item.modified.tv_sec, item.modified.tv_nsec)
             archive_entry_set_size(entry, Int64(item.size))
             try check(archive_write_header(writer, entry))
             if !item.isDirectory {

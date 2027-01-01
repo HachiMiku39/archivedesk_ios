@@ -40,6 +40,11 @@ enum DebugArchiveFixture {
     static func create() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ArchiveDesk-Debug-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if ProcessInfo.processInfo.arguments.contains("--fixture-single-conflict") {
+            let url = directory.appendingPathComponent("Single.zip")
+            try bytes([("Skip-" + UUID().uuidString + ".txt", Data("ArchiveDesk".utf8))]).write(to: url)
+            return url
+        }
         if ProcessInfo.processInfo.arguments.contains("--fixture-conflicts") {
             let folder = "Conflict-" + UUID().uuidString
             let url = directory.appendingPathComponent("Conflicts.zip")

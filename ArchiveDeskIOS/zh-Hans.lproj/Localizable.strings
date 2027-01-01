@@ -180,3 +180,7 @@
 "The destination changed while awaiting a conflict decision. Please try again." = "等待同名文件处理决定时目标文件发生了变化，请重试。";
 "Staging uses the destination disk. Files are verified before publication." = "暂存位于目标磁盘，文件解码校验完成后再发布到目标目录。";
 "Stopped to protect app memory. Direct output may be incomplete; replaced originals remain as backups." = "已为保护应用内存而停止。直接输出可能不完整，被覆盖的原文件保留为备份。";
+"Saved" = "已保存";
+"Skipped" = "已跳过";
+"Reload preview" = "重新预览";
+"Text preview is limited to 256 KiB. Extract the file to read it in full." = "文本预览上限为 256 KiB。请解压文件后查看全文。";

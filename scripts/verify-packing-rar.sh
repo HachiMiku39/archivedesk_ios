@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h:h}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-27.1-beta.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 mkdir -p work/bin work/ModuleCache work/rar-fixtures work/codec-sources
 if [[ ! -f work/format-fixtures/sample.udf.iso ]]; then
   mkdir -p work/format-fixtures

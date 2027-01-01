@@ -180,3 +180,7 @@
 "The destination changed while awaiting a conflict decision. Please try again." = "同名ファイルの処理を確認中に出力先が変更されました。もう一度お試しください。";
 "Staging uses the destination disk. Files are verified before publication." = "出力先ディスクでステージングし、ファイルを検証してから公開します。";
 "Stopped to protect app memory. Direct output may be incomplete; replaced originals remain as backups." = "アプリのメモリを保護するため停止しました。直接出力は不完全な場合があります。元ファイルはバックアップとして残します。";
+"Saved" = "保存済み";
+"Skipped" = "スキップ済み";
+"Reload preview" = "プレビューを再読み込み";
+"Text preview is limited to 256 KiB. Extract the file to read it in full." = "テキストプレビューの上限は 256 KiB です。全文を読むにはファイルを展開してください。";

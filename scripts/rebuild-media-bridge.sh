@@ -3,7 +3,7 @@
 # For a clean checkout use build-media-codecs.sh instead.
 set -eu
 cd "${0:A:h:h}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 for task_slice in macos-arm64 ios-arm64 ios-simulator-arm64 ios-simulator-x86_64; do
   case "$task_slice" in
     macos-arm64) task_sdk=macosx; task_target=arm64-apple-macosx26.0 ;;
